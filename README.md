@@ -33,8 +33,40 @@ Alternatively: `python main.py`.
 - **Upload**: drag a file onto the drop row or browse for one.
 - **Model**: `tiny` is fastest, `base` is the default, `large-v3` is the most accurate but needs a lot of RAM (or a GPU).
 - **Language**: leave on *auto-detect* or pick a language for better accuracy.
+- **History**: every transcript with speech is saved in a local SQLite database and listed below the transcript. Click a row to reopen it, search the list by any word, delete with `×`. The last transcript is reopened on load.
+- **Summary**: press `summarize` to have a local LLM produce a summary, action items and topics for the open transcript. See [Summaries](#summaries-with-a-local-llm).
 
 Transcripts are shown with per-segment timestamps, plus a telemetry line with the measured realtime factor, detected language and the backend that ran the job. They can be copied or downloaded as `.txt`.
+
+## Transcript history
+
+History lives in `data/transcripts.db` (SQLite with FTS5 full-text search), outside `models/`, so deleting cached weights never deletes transcripts. The database is git-ignored and never leaves the machine. Deleting the file resets the history.
+
+## Summaries with a local LLM
+
+Summarisation is optional and talks to any OpenAI-compatible chat endpoint. The default is [Ollama](https://ollama.com) on `http://127.0.0.1:11434/v1`:
+
+```powershell
+winget install Ollama.Ollama
+ollama pull qwen2.5:7b
+```
+
+Then press `summarize`. If nothing is listening you get a readable error in the app instead of a hang. Configure with:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `STT_LLM_URL` | `http://127.0.0.1:11434/v1` | OpenAI-compatible base URL |
+| `STT_LLM_MODEL` | `qwen2.5:7b` | Model name passed in the request |
+| `STT_LLM_API_KEY` | unset | Bearer token, if the endpoint needs one |
+| `STT_LLM_TIMEOUT` | `120` | Seconds to wait for the reply |
+
+The prompt forbids inventing facts, asks for JSON, and keeps the transcript's language. A model that returns prose instead of JSON still produces a usable summary. Summaries are stored with the transcript, so reopening one does not call the model again; `POST …/summary?refresh=true` regenerates it.
+
+Running Ollama and Whisper on the same GPU needs VRAM for both. On a small card, summarise after transcribing, or set `STT_DEVICE=cpu`.
+
+## Glossary
+
+`glossary.txt` holds names, acronyms and jargon Whisper keeps getting wrong, one term per line (`#` comments allowed). Terms are passed to faster-whisper as hotwords and the file is re-read when it changes — no restart needed.
 
 ## How it works
 
@@ -55,8 +87,12 @@ Check which backend is live via the status line in the header (or `GET /api/info
 
 | Method | Path             | Description                                              |
 | ------ | ---------------- | -------------------------------------------------------- |
-| GET    | `/api/info`      | Device, compute type, available models                   |
+| GET    | `/api/info`      | Device, compute type, available models, LLM config       |
 | POST   | `/api/transcribe`| `multipart/form-data`: `file`, optional `language`, `model` |
+| GET    | `/api/transcripts`| `q`, `limit`, `offset` — newest first, or ranked by FTS  |
+| GET    | `/api/transcripts/{id}` | One transcript with segments and summary           |
+| DELETE | `/api/transcripts/{id}` | Remove a transcript                                |
+| POST   | `/api/transcripts/{id}/summary` | Summarise with the configured LLM (`refresh=true` to redo) |
 
 Example:
 

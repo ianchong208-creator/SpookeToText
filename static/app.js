@@ -16,6 +16,15 @@ const el = {
   alert: document.getElementById("alert"),
   result: document.getElementById("result"),
   telemetry: document.getElementById("telemetry"),
+  summary: document.getElementById("summary"),
+  summaryText: document.getElementById("summary-text"),
+  summaryActions: document.getElementById("summary-actions"),
+  summaryTopics: document.getElementById("summary-topics"),
+  summarize: document.getElementById("summarize"),
+  history: document.getElementById("history"),
+  historyCount: document.getElementById("history-count"),
+  historyMore: document.getElementById("history-more"),
+  search: document.getElementById("search"),
   copy: document.getElementById("copy"),
   download: document.getElementById("download"),
   status: document.getElementById("status"),
@@ -37,8 +46,9 @@ const WAVE_COLORS = { idle: "#2b2b31", active: "#f2f2f3", rec: "#ff453a", busy: 
 const STORE = {
   model: "stt.model",
   language: "stt.language",
-  transcript: "stt.transcript",
 };
+
+const HISTORY_PAGE = 20;
 
 let recorder = null;
 let chunks = [];
@@ -52,6 +62,11 @@ let startedAt = 0;
 let busy = false;
 let recording = false;
 let lastText = "";
+let currentId = null;
+let historyOffset = 0;
+let historyTotal = 0;
+let searchQuery = "";
+let searchTimer = 0;
 
 /* ---------- waveform ---------- */
 
@@ -384,6 +399,7 @@ async function transcribeBlob(blob, filename) {
     }
     const data = await res.json();
     renderTranscript(data, (performance.now() - started) / 1000);
+    await loadHistory();
   } catch (err) {
     showAlert(err.message || "Transcription failed. Is the server running?");
   } finally {
@@ -391,8 +407,9 @@ async function transcribeBlob(blob, filename) {
   }
 }
 
-function renderTranscript(data, elapsed, persist = true) {
+function renderTranscript(data, elapsed) {
   lastText = (data.text || "").trim();
+  currentId = typeof data.id === "number" ? data.id : null;
   const hasText = lastText.length > 0;
   const segments = Array.isArray(data.segments) ? data.segments : [];
 
@@ -424,6 +441,7 @@ function renderTranscript(data, elapsed, persist = true) {
 
   el.copy.disabled = !hasText;
   el.download.disabled = !hasText;
+  el.summarize.disabled = !hasText || currentId === null;
 
   const parts = [];
   if (hasText) {
@@ -446,21 +464,37 @@ function renderTranscript(data, elapsed, persist = true) {
 
   el.telemetry.textContent = parts.join("  ·  ");
 
-  if (persist) saveTranscript(data, elapsed);
+  if (data.summary && typeof data.summary === "object") {
+    renderSummary(data.summary);
+  } else {
+    el.summary.hidden = true;
+  }
+
+  markActiveRow(currentId);
 }
 
-function saveTranscript(data, elapsed) {
-  const trimmed = {
-    text: data.text || "",
-    segments: Array.isArray(data.segments) ? data.segments : [],
-    language: data.language,
-    language_probability: data.language_probability,
-    duration: data.duration,
-    model: data.model,
-    device: data.device,
-    compute_type: data.compute_type,
-  };
-  saveSetting(STORE.transcript, JSON.stringify({ data: trimmed, elapsed }));
+function renderSummary(summary) {
+  const text = typeof summary.summary === "string" ? summary.summary.trim() : "";
+  if (!text) {
+    el.summary.hidden = true;
+    return;
+  }
+
+  el.summaryText.textContent = text;
+
+  const actions = Array.isArray(summary.actions) ? summary.actions : [];
+  el.summaryActions.replaceChildren(
+    ...actions.map((action) => {
+      const item = document.createElement("li");
+      item.textContent = action;
+      return item;
+    })
+  );
+  el.summaryActions.hidden = actions.length === 0;
+
+  const topics = Array.isArray(summary.topics) ? summary.topics : [];
+  el.summaryTopics.textContent = topics.join("  ·  ");
+  el.summary.hidden = false;
 }
 
 function restoreSettings() {
@@ -470,16 +504,150 @@ function restoreSettings() {
   if (language && hasOption(el.language, language)) el.language.value = language;
 }
 
-function restoreTranscript() {
-  const raw = loadSetting(STORE.transcript);
-  if (!raw) return;
+/* ---------- history ---------- */
+
+function formatWhen(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) {
+    return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+  return date.toLocaleDateString(undefined, { day: "2-digit", month: "short" });
+}
+
+function historyRow(item) {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.dataset.id = String(item.id);
+  if (item.id === currentId) row.classList.add("active");
+
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "row-open";
+  open.dataset.id = String(item.id);
+  open.title = item.title || "open transcript";
+
+  const time = document.createElement("span");
+  time.className = "row-time";
+  time.textContent = formatWhen(item.created_at);
+
+  const title = document.createElement("span");
+  title.className = "row-title";
+  title.textContent = item.title || "untitled";
+
+  const meta = document.createElement("span");
+  meta.className = "row-meta";
+  const bits = [item.language, item.model].filter(Boolean);
+  if (item.has_summary) bits.push("ai");
+  meta.textContent = bits.join(" · ");
+
+  open.append(time, title, meta);
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "row-del";
+  remove.dataset.id = String(item.id);
+  remove.title = "Delete transcript";
+  remove.setAttribute("aria-label", "Delete transcript");
+  remove.textContent = "×";
+
+  row.append(open, remove);
+  return row;
+}
+
+function markActiveRow(id) {
+  for (const row of el.history.children) {
+    row.classList.toggle("active", Number(row.dataset.id) === id);
+  }
+}
+
+async function loadHistory({ append = false } = {}) {
+  const params = new URLSearchParams({
+    limit: String(HISTORY_PAGE),
+    offset: String(append ? historyOffset : 0),
+  });
+  if (searchQuery) params.set("q", searchQuery);
+
   try {
-    const saved = JSON.parse(raw);
-    if (!saved || typeof saved.data !== "object") return;
-    const elapsed = Number(saved.elapsed);
-    renderTranscript(saved.data, Number.isFinite(elapsed) ? elapsed : 0, false);
+    const res = await fetch(`/api/transcripts?${params}`, { cache: "no-store" });
+    if (!res.ok) throw new Error();
+    const data = await res.json();
+    historyTotal = data.total || 0;
+    historyOffset = (append ? historyOffset : 0) + data.items.length;
+
+    const rows = data.items.map(historyRow);
+    if (append) {
+      el.history.append(...rows);
+    } else {
+      el.history.replaceChildren(...rows);
+      if (!rows.length) {
+        const empty = document.createElement("div");
+        empty.className = "history-empty";
+        empty.textContent = searchQuery
+          ? `no saved transcripts match “${searchQuery}”`
+          : "no saved transcripts yet";
+        el.history.replaceChildren(empty);
+      }
+    }
+
+    el.historyCount.textContent = historyTotal ? `· ${historyTotal}` : "";
+    el.historyMore.hidden = historyOffset >= historyTotal;
   } catch {
-    /* corrupt or stale entry: keep the empty state */
+    el.historyCount.textContent = "";
+    el.historyMore.hidden = true;
+  }
+}
+
+async function openTranscript(id, { scroll = true } = {}) {
+  try {
+    const res = await fetch(`/api/transcripts/${id}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Server error (${res.status})`);
+    const data = await res.json();
+    hideAlert();
+    renderTranscript(data, 0);
+    if (scroll) el.result.scrollIntoView({ block: "center", behavior: "smooth" });
+  } catch (err) {
+    showAlert(err.message || "Could not load that transcript.");
+  }
+}
+
+async function deleteTranscript(id) {
+  try {
+    const res = await fetch(`/api/transcripts/${id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`Server error (${res.status})`);
+  } catch (err) {
+    showAlert(err.message || "Could not delete that transcript.");
+    return;
+  }
+
+  if (id === currentId) {
+    currentId = null;
+    el.summarize.disabled = true;
+  }
+  await loadHistory();
+}
+
+async function summarizeCurrent() {
+  if (currentId === null) return;
+  const label = "summarize";
+  el.summarize.disabled = true;
+  el.summarize.textContent = "summarizing…";
+
+  try {
+    const res = await fetch(`/api/transcripts/${currentId}/summary`, { method: "POST" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const detail = data && data.detail ? data.detail : `Server error (${res.status})`;
+      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    renderSummary(data.summary);
+    await loadHistory();
+  } catch (err) {
+    showAlert(err.message || "Could not summarise this transcript.");
+  } finally {
+    el.summarize.textContent = label;
+    el.summarize.disabled = !lastText || currentId === null;
   }
 }
 
@@ -549,9 +717,30 @@ el.dropzone.addEventListener("drop", (event) => {
 
 el.copy.addEventListener("click", copyTranscript);
 el.download.addEventListener("click", downloadTranscript);
+el.summarize.addEventListener("click", summarizeCurrent);
 
 el.model.addEventListener("change", () => saveSetting(STORE.model, el.model.value));
 el.language.addEventListener("change", () => saveSetting(STORE.language, el.language.value));
+
+el.history.addEventListener("click", (event) => {
+  const remove = event.target.closest(".row-del");
+  if (remove) {
+    deleteTranscript(Number(remove.dataset.id));
+    return;
+  }
+  const open = event.target.closest(".row-open");
+  if (open) openTranscript(Number(open.dataset.id));
+});
+
+el.historyMore.addEventListener("click", () => loadHistory({ append: true }));
+
+el.search.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchQuery = el.search.value.trim();
+    loadHistory();
+  }, 250);
+});
 
 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
   el.record.disabled = true;
@@ -566,5 +755,9 @@ window.addEventListener("resize", sizeWave);
 sizeWave();
 startWave();
 restoreSettings();
-restoreTranscript();
 checkServer();
+
+loadHistory().then(() => {
+  const newest = el.history.querySelector(".row-open");
+  if (newest) openTranscript(Number(newest.dataset.id), { scroll: false });
+});

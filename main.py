@@ -57,10 +57,16 @@ from starlette.concurrency import run_in_threadpool
 
 from faster_whisper import WhisperModel
 
+import llm
+import store
+
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 MODEL_DIR = BASE_DIR / "models"
 MODEL_DIR.mkdir(exist_ok=True)
+
+STORE = store.Store(BASE_DIR / "data" / "transcripts.db")
+GLOSSARY_PATH = BASE_DIR / "glossary.txt"
 
 MODEL_CHOICES = ("tiny", "base", "small", "medium", "large-v3")
 DEFAULT_MODEL = "base"
@@ -69,6 +75,40 @@ MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
 # STT_DEBUG_UPLOADS=<dir> keeps a copy of every received file, for diagnosing
 # microphone/decoding problems. Off unless set.
 DEBUG_UPLOAD_DIR = (os.environ.get("STT_DEBUG_UPLOADS") or "").strip()
+
+_glossary_mtime: float | None = None
+_glossary_terms = ""
+
+
+def glossary() -> str:
+    """Terms from ``glossary.txt``, comma-joined for Whisper's hotwords.
+
+    Re-read whenever the file's mtime changes, so adding a name does not need
+    a server restart.
+    """
+    global _glossary_mtime, _glossary_terms
+    try:
+        mtime = GLOSSARY_PATH.stat().st_mtime
+    except OSError:
+        _glossary_mtime, _glossary_terms = None, ""
+        return ""
+    if mtime == _glossary_mtime:
+        return _glossary_terms
+    try:
+        lines = GLOSSARY_PATH.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        log.warning("Could not read %s: %s", GLOSSARY_PATH, exc)
+        return _glossary_terms
+    terms = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+    _glossary_mtime = mtime
+    _glossary_terms = ", ".join(terms)
+    log.info("Glossary loaded: %d term(s)", len(terms))
+    return _glossary_terms
+
+
+def glossary_count() -> int:
+    terms = glossary()
+    return len(terms.split(", ")) if terms else 0
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("stt")
@@ -240,6 +280,7 @@ def _transcribe(model: WhisperModel, audio: np.ndarray, language: Optional[str])
         language=language,
         vad_filter=True,
         beam_size=5,
+        hotwords=glossary() or None,
     )
     collected = [
         {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()}
@@ -268,6 +309,8 @@ def info():
         "default_model": DEFAULT_MODEL,
         "models": list(MODEL_CHOICES),
         "loaded_models": sorted(_models),
+        "glossary_terms": glossary_count(),
+        "llm": llm.describe(),
     }
 
 
@@ -324,7 +367,27 @@ async def transcribe(
 
     text = " ".join(seg["text"] for seg in segments).strip()
     device_used, compute_used = _model_devices.get(model, device_info())
+
+    try:
+        transcript_id = await run_in_threadpool(
+            lambda: STORE.add(
+                text=text,
+                segments=segments,
+                source=file.filename,
+                language=result_info.language,
+                language_probability=round(result_info.language_probability, 3),
+                duration=round(result_info.duration, 2),
+                model=model,
+                device=device_used,
+                compute_type=compute_used,
+            )
+        )
+    except Exception:
+        log.exception("Could not save the transcript to the history database")
+        transcript_id = None
+
     return {
+        "id": transcript_id,
         "text": text,
         "segments": segments,
         "language": result_info.language,
@@ -333,7 +396,54 @@ async def transcribe(
         "model": model,
         "device": device_used,
         "compute_type": compute_used,
+        "summary": None,
     }
+
+
+# ---------- transcript history ----------
+
+
+@app.get("/api/transcripts")
+def list_transcripts(q: str = "", limit: int = 20, offset: int = 0):
+    limit = max(1, min(int(limit), 100))
+    offset = max(0, int(offset))
+    items, total = STORE.list(q, limit=limit, offset=offset)
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/api/transcripts/{transcript_id}")
+def get_transcript(transcript_id: int):
+    record = STORE.get(transcript_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="No transcript with that id.")
+    return record
+
+
+@app.delete("/api/transcripts/{transcript_id}", status_code=204)
+def delete_transcript(transcript_id: int):
+    if not STORE.delete(transcript_id):
+        raise HTTPException(status_code=404, detail="No transcript with that id.")
+    return None
+
+
+@app.post("/api/transcripts/{transcript_id}/summary")
+async def summarize_transcript(transcript_id: int, refresh: bool = False):
+    record = STORE.get(transcript_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="No transcript with that id.")
+    if record.get("summary") and not refresh:
+        return {"summary": record["summary"], "model": record.get("summary_model"), "cached": True}
+
+    try:
+        summary = await run_in_threadpool(llm.summarize, record["text"])
+    except llm.LLMError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        log.exception("Summarisation failed")
+        raise HTTPException(status_code=500, detail=f"Could not summarise this transcript: {exc}") from exc
+
+    await run_in_threadpool(STORE.set_summary, transcript_id, summary, summary["model"])
+    return {"summary": summary, "model": summary["model"], "cached": False}
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

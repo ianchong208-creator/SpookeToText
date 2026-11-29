@@ -6,6 +6,9 @@ __pycache__/
 # Downloaded whisper weights
 models/
 
+# Transcript history database
+data/
+
 # Firecrawl CLI output
 .firecrawl/
 

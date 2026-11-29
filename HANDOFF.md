@@ -75,18 +75,88 @@ So the microphone/input device is not capturing the English the user believes it
 
 Workaround that works today: choose **english** in the language dropdown; forcing the language bypasses detection and transcribes correctly.
 
+## Session 2 — transcript history, search, and AI summaries
+
+Built on top of the persistence work above. This replaces the `localStorage`
+transcript (settings still use `localStorage`) with a real server-side history.
+
+### New files
+
+- `store.py` — SQLite store at `data/transcripts.db`, FTS5 index over title and
+  text, triggers to keep the index in sync, WAL mode, and one connection guarded
+  by a lock because FastAPI runs synchronous endpoints in a thread pool. Search
+  input is tokenised and quoted before it reaches FTS5, so `-`, `*`, `AND` and
+  quotes from a user cannot break the query. `make_title()` derives the list
+  label from the first words of the transcript.
+- `llm.py` — summarisation over any OpenAI-compatible `/chat/completions`
+  endpoint (default: local Ollama at `http://127.0.0.1:11434/v1`, model
+  `qwen2.5:7b`). `urllib` is used instead of adding a dependency. Errors are
+  `LLMError` with messages written for the user (missing endpoint, 404 → likely
+  an unpulled model, timeout, malformed reply). The prompt asks for strict JSON
+  in the transcript's own language and forbids invented facts; the parser
+  tolerates code fences and stray prose.
+- `glossary.txt` — one term per line, passed to faster-whisper as `hotwords`.
+
+### Backend changes (`main.py`)
+
+- `STORE = store.Store(BASE_DIR / "data" / "transcripts.db")` at import time.
+- `glossary()` re-reads `glossary.txt` when its mtime changes and returns a
+  comma-joined hotword string; `_transcribe()` passes it to
+  `model.transcribe(..., hotwords=...)`.
+- `/api/transcribe` saves each non-empty result and returns its `id`. A failed
+  save is logged and the request still succeeds.
+- New endpoints: `GET /api/transcripts` (search + paging), `GET
+  /api/transcripts/{id}`, `DELETE /api/transcripts/{id}`, `POST
+  /api/transcripts/{id}/summary` (cached unless `refresh=true`).
+- `/api/info` reports `glossary_terms` and the LLM config.
+
+### Frontend changes
+
+- `static/index.html`: `summarize` button, summary panel under the telemetry
+  line, history section with search field, list, count and "load more".
+- `static/app.js`: history rendering with delegation, debounced search (250 ms),
+  open/delete, active-row highlight, `renderSummary()`, `summarizeCurrent()`,
+  and startup that opens the newest saved transcript without scrolling.
+  `localStorage` now only remembers model and language.
+- `static/style.css`: history rows, summary block, search underline — all built
+  from existing tokens, no gradients, no red, mono for machine data.
+- Asset version bumped to `?v=3`.
+
+### Verified
+
+- `store.Store` round-trip in a temp directory: insert, edit-title FTS search,
+  segments JSON, delete.
+- Full API flow against a stub OpenAI-compatible server (port 11499): transcribe
+  → saved with `id`, list/search, summarise (JSON parsed into summary, actions,
+  topics), re-read stored record, delete → 404 afterwards.
+- Failure path with the stub stopped: `503` with the "start Ollama" message.
+- Glossary reload: empty file → 0 terms, logged at load.
+- `node --check static/app.js`, `py_compile main.py store.py llm.py` pass.
+
+### Not done / decisions
+
+- No semantic (embedding) search yet; FTS5 only. That is the next step in the
+  agreed build order, after a real Ollama install.
+- Deterministic "tidy" post-processing was skipped on purpose: Whisper already
+  punctuates, and the LLM rewrite (when configured) covers real cleanup.
+- Ollama is **not installed** on this machine, so summaries could only be
+  verified against the stub. Install with `winget install Ollama.Ollama`, then
+  `ollama pull qwen2.5:7b`.
+
 ## Current state
 
 - Server was run as `.venv\Scripts\python.exe main.py` on <http://127.0.0.1:8000>, CUDA + float16, models cached in `models/`.
-- `small` weights were downloaded during testing, `base` was already present.
-- `.debug-uploads/` holds the two Malay recordings used for the diagnosis (git-ignored, safe to delete).
+- `tiny`, `base` and `small` weights are now present after testing; `large-v3` may also have been downloaded.
+- History database at `data/transcripts.db` (git-ignored). It was emptied after testing, so the app starts with an empty list.
+- `.debug-uploads/` holds the browser recordings used for the language diagnosis (git-ignored, safe to delete).
 - Nothing depends on the server process; stop it with Ctrl+C / by ending the Python process.
 
 ## Follow-ups worth doing
 
+- Install Ollama and pull a model, then try `summarize` for real on a Malay and an English transcript.
+- Next step in the build order: embeddings + semantic search over saved transcripts, with timestamp citations.
 - Only if the wrong-device theory is disproved: add loudness normalisation before transcription and relax language detection (e.g. `language_detection_segments`) for very short clips.
-- Optionally surface the detected language and its confidence more prominently in the UI so a mismatch is obvious immediately.
-- Optionally add a "delete saved transcript" action, since the last transcript now persists.
+- Consider a short note in the UI when `STT_LLM_URL` is unreachable, rather than only after the first click.
 - If uploads are captured again for debugging, delete `.debug-uploads/` afterwards to avoid keeping private recordings.
 
 ## How to run

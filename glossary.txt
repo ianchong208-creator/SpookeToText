@@ -1,0 +1,13 @@
+# SpookeToText glossary — terms Whisper should prefer.
+#
+# One term per line. Use it for names of people, products, acronyms and jargon
+# that the model keeps misspelling. Lines starting with # are ignored.
+# The file is re-read automatically when it changes; no restart needed.
+
+SpookeToText
+
+# Examples:
+# faster-whisper
+# ctranslate2
+# Nurul Aisyah
+# Kubernetes

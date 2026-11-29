@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SpookeToText</title>
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <div class="app">
@@ -98,12 +98,31 @@
         <div class="transcript-head">
           <h2>transcript</h2>
           <div class="actions">
+            <button class="btn" id="summarize" type="button" disabled>summarize</button>
             <button class="btn" id="copy" type="button" disabled>copy</button>
             <button class="btn" id="download" type="button" disabled>download .txt</button>
           </div>
         </div>
         <div class="result placeholder" id="result">nothing transcribed yet</div>
         <div class="telemetry" id="telemetry"></div>
+
+        <section class="summary" id="summary" aria-label="Summary" hidden>
+          <h3 class="summary-label">summary</h3>
+          <p class="summary-text" id="summary-text"></p>
+          <ul class="summary-actions" id="summary-actions" hidden></ul>
+          <div class="summary-topics" id="summary-topics"></div>
+        </section>
+      </section>
+
+      <section class="history" aria-label="Transcript history">
+        <div class="history-head">
+          <h2>history <span class="history-count" id="history-count"></span></h2>
+          <label class="search">
+            <input id="search" type="search" placeholder="search transcripts" autocomplete="off" spellcheck="false" aria-label="Search transcripts">
+          </label>
+        </div>
+        <div class="history-list" id="history"></div>
+        <button class="btn more" id="history-more" type="button" hidden>load more</button>
       </section>
     </main>
 
@@ -112,6 +131,6 @@
     </footer>
   </div>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
