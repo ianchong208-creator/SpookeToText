@@ -1,0 +1,570 @@
+"use strict";
+
+/* ---------- elements ---------- */
+
+const el = {
+  model: document.getElementById("model"),
+  language: document.getElementById("language"),
+  record: document.getElementById("record"),
+  timer: document.getElementById("timer"),
+  hint: document.getElementById("hint"),
+  wave: document.getElementById("wave"),
+  chromeNote: document.getElementById("chrome-note"),
+  engine: document.getElementById("engine"),
+  file: document.getElementById("file"),
+  dropzone: document.getElementById("dropzone"),
+  alert: document.getElementById("alert"),
+  result: document.getElementById("result"),
+  telemetry: document.getElementById("telemetry"),
+  copy: document.getElementById("copy"),
+  download: document.getElementById("download"),
+  status: document.getElementById("status"),
+  statusText: document.getElementById("status-text"),
+};
+
+const DEFAULT_HINT = "press record to start";
+const MIME_CANDIDATES = [
+  "audio/webm;codecs=opus",
+  "audio/webm",
+  "audio/ogg;codecs=opus",
+  "audio/mp4",
+];
+
+const BARS = 56;
+const WAVE_COLORS = { idle: "#2b2b31", active: "#f2f2f3", rec: "#ff453a", busy: "#5c5c66" };
+
+// Survives reloads on this origin (127.0.0.1 and localhost keep separate stores).
+const STORE = {
+  model: "stt.model",
+  language: "stt.language",
+  transcript: "stt.transcript",
+};
+
+let recorder = null;
+let chunks = [];
+let stream = null;
+let audioCtx = null;
+let analyser = null;
+let levelBuffer = null;
+let rafId = 0;
+let timerId = 0;
+let startedAt = 0;
+let busy = false;
+let recording = false;
+let lastText = "";
+
+/* ---------- waveform ---------- */
+
+const waveCtx = el.wave.getContext("2d");
+const levels = new Float32Array(BARS);
+let waveWidth = 0;
+let waveHeight = 0;
+let shiftAcc = 0;
+let lastFrame = 0;
+let smoothed = 0;
+
+function sizeWave() {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = el.wave.getBoundingClientRect();
+  waveWidth = rect.width;
+  waveHeight = rect.height;
+  el.wave.width = Math.max(1, Math.round(rect.width * dpr));
+  el.wave.height = Math.max(1, Math.round(rect.height * dpr));
+  waveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function sampleLevel() {
+  if (!analyser || !levelBuffer) return 0;
+  analyser.getByteTimeDomainData(levelBuffer);
+  let sum = 0;
+  for (let i = 0; i < levelBuffer.length; i += 1) {
+    const v = (levelBuffer[i] - 128) / 128;
+    sum += v * v;
+  }
+  return Math.min(1, Math.sqrt(sum / levelBuffer.length) * 5.5);
+}
+
+function drawWave(now) {
+  const w = waveWidth;
+  const h = waveHeight;
+  if (!w || !h) return;
+
+  waveCtx.clearRect(0, 0, w, h);
+
+  const gap = 3;
+  const barW = Math.max(1.5, (w - gap * (BARS - 1)) / BARS);
+  const mid = h / 2;
+  const color = recording ? WAVE_COLORS.rec : busy ? WAVE_COLORS.busy : WAVE_COLORS.active;
+
+  for (let i = 0; i < BARS; i += 1) {
+    const level = levels[i];
+    // idle ticks stay visible as a baseline ruler
+    const barH = level > 0.01 ? Math.max(2, level * (h - 6)) : 2;
+    const x = i * (barW + gap);
+    const y = mid - barH / 2;
+
+    waveCtx.fillStyle = level > 0.01 ? color : WAVE_COLORS.idle;
+    waveCtx.globalAlpha = level > 0.01 ? 0.55 + level * 0.45 : 1;
+    waveCtx.beginPath();
+    waveCtx.roundRect
+      ? waveCtx.roundRect(x, y, barW, barH, Math.min(1.5, barW / 2))
+      : waveCtx.rect(x, y, barW, barH);
+    waveCtx.fill();
+  }
+  waveCtx.globalAlpha = 1;
+  void now;
+}
+
+function frame(now) {
+  const dt = lastFrame ? Math.min(120, now - lastFrame) : 16;
+  lastFrame = now;
+  shiftAcc += dt;
+
+  let target = 0;
+  if (recording) target = sampleLevel();
+  else if (busy) target = 0.1 + 0.06 * Math.sin(now / 240);
+
+  smoothed += (target - smoothed) * 0.3;
+
+  if (shiftAcc >= 42) {
+    shiftAcc = 0;
+    levels.copyWithin(0, 1);
+    levels[BARS - 1] = smoothed;
+  }
+
+  drawWave(now);
+  rafId = requestAnimationFrame(frame);
+}
+
+function startWave() {
+  if (rafId) return;
+  rafId = requestAnimationFrame(frame);
+}
+
+/* ---------- helpers ---------- */
+
+function loadSetting(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null; // storage disabled (private mode, blocked cookies)
+  }
+}
+
+function saveSetting(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* nothing we can do; the page still works for this session */
+  }
+}
+
+function hasOption(select, value) {
+  return Array.from(select.options).some((option) => option.value === value);
+}
+
+function showAlert(message) {
+  el.alert.textContent = message;
+  el.alert.hidden = false;
+}
+
+function hideAlert() {
+  el.alert.hidden = true;
+  el.alert.textContent = "";
+}
+
+function setHint(text) {
+  el.hint.textContent = text;
+}
+
+function formatTime(ms) {
+  const total = Math.floor(ms / 1000);
+  const mins = String(Math.floor(total / 60)).padStart(2, "0");
+  const secs = String(total % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+function formatStamp(seconds) {
+  const total = Math.max(0, seconds);
+  const mins = String(Math.floor(total / 60)).padStart(2, "0");
+  const secs = (total % 60).toFixed(1).padStart(4, "0");
+  return `${mins}:${secs}`;
+}
+
+function pickMime() {
+  if (typeof MediaRecorder === "undefined") return "";
+  for (const type of MIME_CANDIDATES) {
+    if (MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return "";
+}
+
+function extensionFor(mime) {
+  if (/ogg/.test(mime)) return "ogg";
+  if (/mp4|m4a|aac/.test(mime)) return "m4a";
+  if (/wav/.test(mime)) return "wav";
+  return "webm";
+}
+
+async function flashButton(button, text) {
+  const original = button.textContent;
+  button.textContent = text;
+  setTimeout(() => {
+    button.textContent = original;
+  }, 1200);
+}
+
+/* ---------- server status ---------- */
+
+async function checkServer() {
+  try {
+    const res = await fetch("/api/info", { cache: "no-store" });
+    if (!res.ok) throw new Error();
+    const data = await res.json();
+    const onGpu = data.device === "cuda";
+    const backend = `${data.device} · ${data.compute_type}`;
+
+    el.statusText.textContent = backend;
+    el.status.className = `status ${onGpu ? "ok" : "warn"}`;
+    el.engine.textContent = backend;
+    el.chromeNote.textContent = onGpu ? "local · gpu ready" : "local · cpu";
+
+    if (onGpu) {
+      el.status.title = "";
+    } else {
+      const why = data.device_override === "cpu"
+        ? "GPU disabled via STT_DEVICE=cpu"
+        : data.cuda_error
+          ? `GPU unavailable — ${data.cuda_error}`
+          : "No CUDA device detected, transcribing on the CPU";
+      el.status.title = why;
+      console.warn(`[spooketotext] ${why}`);
+    }
+  } catch {
+    el.statusText.textContent = "offline";
+    el.status.className = "status err";
+    el.engine.textContent = "—";
+    el.chromeNote.textContent = "local · server offline";
+    showAlert("Can't reach the backend. Start it with: uvicorn main:app --reload");
+  }
+}
+
+/* ---------- recording ---------- */
+
+function setRecordingUI(on) {
+  recording = on;
+  el.record.classList.toggle("recording", on);
+  el.record.title = on ? "Stop recording" : "Start recording";
+  el.record.setAttribute("aria-label", on ? "Stop recording" : "Start recording");
+  setHint(on ? "recording — press to stop" : DEFAULT_HINT);
+  if (!on) el.timer.textContent = "00:00";
+}
+
+function tickTimer() {
+  el.timer.textContent = formatTime(Date.now() - startedAt);
+}
+
+function teardownAudio() {
+  clearInterval(timerId);
+  timerId = 0;
+  if (stream) {
+    stream.getTracks().forEach((track) => track.stop());
+    stream = null;
+  }
+  if (audioCtx) {
+    audioCtx.close().catch(() => {});
+    audioCtx = null;
+  }
+  analyser = null;
+  levelBuffer = null;
+}
+
+async function startRecording() {
+  if (busy) return;
+  hideAlert();
+
+  if (!window.isSecureContext) {
+    showAlert("Microphone access needs a secure context. Open the app via http://127.0.0.1 or http://localhost.");
+    return;
+  }
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+  } catch (err) {
+    if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
+      showAlert("Microphone permission was denied. Allow mic access in your browser and try again.");
+    } else if (err && err.name === "NotFoundError") {
+      showAlert("No microphone was found. Connect one and try again.");
+    } else {
+      showAlert(`Could not start the microphone: ${err.message || err}`);
+    }
+    return;
+  }
+
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const source = audioCtx.createMediaStreamSource(stream);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 1024;
+  levelBuffer = new Uint8Array(analyser.fftSize);
+  source.connect(analyser);
+
+  const mime = pickMime();
+  recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  chunks = [];
+
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size > 0) chunks.push(event.data);
+  };
+
+  recorder.onstop = () => {
+    const type = recorder.mimeType || mime || "audio/webm";
+    const blob = new Blob(chunks, { type });
+    chunks = [];
+    teardownAudio();
+    setRecordingUI(false);
+    if (blob.size === 0) {
+      showAlert("No audio was captured. Check your microphone and try again.");
+      return;
+    }
+    transcribeBlob(blob, `recording.${extensionFor(type)}`);
+  };
+
+  recorder.start(250);
+  startedAt = Date.now();
+  setRecordingUI(true);
+  timerId = setInterval(tickTimer, 250);
+}
+
+function stopRecording() {
+  if (recorder && recorder.state !== "inactive") {
+    recorder.stop();
+  }
+}
+
+/* ---------- transcription ---------- */
+
+function setBusy(on) {
+  busy = on;
+  el.record.disabled = on;
+  if (on) {
+    setHint("transcribing…");
+    el.result.classList.add("placeholder");
+  } else if (!recording) {
+    setHint(DEFAULT_HINT);
+  }
+}
+
+async function transcribeBlob(blob, filename) {
+  setBusy(true);
+  hideAlert();
+  el.telemetry.textContent = "";
+
+  const form = new FormData();
+  form.append("file", blob, filename);
+  form.append("model", el.model.value);
+  const language = el.language.value;
+  if (language && language !== "auto") form.append("language", language);
+
+  const started = performance.now();
+  try {
+    const res = await fetch("/api/transcribe", { method: "POST", body: form });
+    if (!res.ok) {
+      let message = `Server error (${res.status})`;
+      try {
+        const data = await res.json();
+        if (data && data.detail) {
+          message = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+        }
+      } catch {
+        /* non-JSON error body */
+      }
+      throw new Error(message);
+    }
+    const data = await res.json();
+    renderTranscript(data, (performance.now() - started) / 1000);
+  } catch (err) {
+    showAlert(err.message || "Transcription failed. Is the server running?");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function renderTranscript(data, elapsed, persist = true) {
+  lastText = (data.text || "").trim();
+  const hasText = lastText.length > 0;
+  const segments = Array.isArray(data.segments) ? data.segments : [];
+
+  el.result.textContent = "";
+  el.result.classList.toggle("placeholder", !hasText);
+
+  if (!hasText) {
+    el.result.textContent = "no speech detected in this audio";
+  } else if (segments.length) {
+    const fragment = document.createDocumentFragment();
+    for (const seg of segments) {
+      const row = document.createElement("div");
+      row.className = "seg";
+
+      const stamp = document.createElement("span");
+      stamp.className = "ts";
+      stamp.textContent = formatStamp(seg.start || 0);
+
+      const text = document.createElement("p");
+      text.textContent = seg.text;
+
+      row.append(stamp, text);
+      fragment.append(row);
+    }
+    el.result.append(fragment);
+  } else {
+    el.result.textContent = lastText;
+  }
+
+  el.copy.disabled = !hasText;
+  el.download.disabled = !hasText;
+
+  const parts = [];
+  if (hasText) {
+    const words = lastText.split(/\s+/).filter(Boolean).length;
+    parts.push(`${words} words`);
+  }
+  if (data.duration && elapsed > 0.05) {
+    parts.push(`${(data.duration / elapsed).toFixed(1)}× realtime`);
+  }
+  if (typeof data.duration === "number") parts.push(`${data.duration.toFixed(1)}s audio`);
+  if (data.language) {
+    const confidence =
+      typeof data.language_probability === "number"
+        ? ` ${Math.round(data.language_probability * 100)}%`
+        : "";
+    parts.push(`${data.language}${confidence}`);
+  }
+  if (data.model) parts.push(data.model);
+  if (data.device) parts.push(`${data.device}/${data.compute_type || ""}`.replace(/\/$/, ""));
+
+  el.telemetry.textContent = parts.join("  ·  ");
+
+  if (persist) saveTranscript(data, elapsed);
+}
+
+function saveTranscript(data, elapsed) {
+  const trimmed = {
+    text: data.text || "",
+    segments: Array.isArray(data.segments) ? data.segments : [],
+    language: data.language,
+    language_probability: data.language_probability,
+    duration: data.duration,
+    model: data.model,
+    device: data.device,
+    compute_type: data.compute_type,
+  };
+  saveSetting(STORE.transcript, JSON.stringify({ data: trimmed, elapsed }));
+}
+
+function restoreSettings() {
+  const model = loadSetting(STORE.model);
+  if (model && hasOption(el.model, model)) el.model.value = model;
+  const language = loadSetting(STORE.language);
+  if (language && hasOption(el.language, language)) el.language.value = language;
+}
+
+function restoreTranscript() {
+  const raw = loadSetting(STORE.transcript);
+  if (!raw) return;
+  try {
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved.data !== "object") return;
+    const elapsed = Number(saved.elapsed);
+    renderTranscript(saved.data, Number.isFinite(elapsed) ? elapsed : 0, false);
+  } catch {
+    /* corrupt or stale entry: keep the empty state */
+  }
+}
+
+/* ---------- actions ---------- */
+
+async function copyTranscript() {
+  if (!lastText) return;
+  try {
+    await navigator.clipboard.writeText(lastText);
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = lastText;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
+  flashButton(el.copy, "copied");
+}
+
+function downloadTranscript() {
+  if (!lastText) return;
+  const blob = new Blob([lastText], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  link.href = url;
+  link.download = `transcript-${stamp}.txt`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  flashButton(el.download, "saved");
+}
+
+/* ---------- wiring ---------- */
+
+el.record.addEventListener("click", () => {
+  if (recorder && recorder.state === "recording") stopRecording();
+  else startRecording();
+});
+
+el.file.addEventListener("change", () => {
+  const file = el.file.files && el.file.files[0];
+  if (file) transcribeBlob(file, file.name);
+  el.file.value = "";
+});
+
+["dragenter", "dragover"].forEach((type) => {
+  el.dropzone.addEventListener(type, (event) => {
+    event.preventDefault();
+    el.dropzone.classList.add("drag");
+  });
+});
+
+["dragleave", "drop"].forEach((type) => {
+  el.dropzone.addEventListener(type, (event) => {
+    event.preventDefault();
+    el.dropzone.classList.remove("drag");
+  });
+});
+
+el.dropzone.addEventListener("drop", (event) => {
+  const file = event.dataTransfer.files && event.dataTransfer.files[0];
+  if (file) transcribeBlob(file, file.name);
+});
+
+el.copy.addEventListener("click", copyTranscript);
+el.download.addEventListener("click", downloadTranscript);
+
+el.model.addEventListener("change", () => saveSetting(STORE.model, el.model.value));
+el.language.addEventListener("change", () => saveSetting(STORE.language, el.language.value));
+
+if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+  el.record.disabled = true;
+  showAlert("This browser can't record audio. Try Chrome, Edge, or Firefox.");
+}
+
+if (typeof ResizeObserver === "function") {
+  new ResizeObserver(sizeWave).observe(el.wave);
+}
+window.addEventListener("resize", sizeWave);
+
+sizeWave();
+startWave();
+restoreSettings();
+restoreTranscript();
+checkServer();

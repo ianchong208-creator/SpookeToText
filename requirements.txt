@@ -1,0 +1,11 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+faster-whisper>=1.0.3
+python-multipart>=0.0.9
+
+# CUDA 12 runtime DLLs (cuBLAS, cuDNN, cudart). Without these ctranslate2
+# silently falls back to CPU even when an NVIDIA GPU is present. Windows-only
+# and harmless on machines without a GPU.
+nvidia-cublas-cu12>=12.4,<13 ; sys_platform == "win32"
+nvidia-cudnn-cu12>=9,<10 ; sys_platform == "win32"
+nvidia-cuda-runtime-cu12>=12.4,<13 ; sys_platform == "win32"

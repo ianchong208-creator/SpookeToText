@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Downloaded whisper weights
+models/
+
+# Firecrawl CLI output
+.firecrawl/
+
+# Debug copies of uploads (STT_DEBUG_UPLOADS)
+.debug-uploads/

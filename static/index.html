@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SpookeToText</title>
+  <link rel="stylesheet" href="style.css?v=2">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <h1>SpookeToText</h1>
+      </div>
+      <div class="status" id="status">
+        <span class="dot" id="status-dot"></span>
+        <span id="status-text">connecting</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="recorder" aria-label="Recorder">
+        <div class="readout">
+          <div class="timer" id="timer">00:00</div>
+          <div class="hint" id="hint">press record to start</div>
+        </div>
+
+        <canvas class="wave" id="wave" aria-hidden="true"></canvas>
+
+        <div class="transport">
+          <button class="record" id="record" type="button" aria-label="Start recording" title="Start recording">
+            <span class="record-shape"></span>
+          </button>
+          <div class="transport-note">
+            <span class="mono" id="chrome-note">local · cuda ready</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings" aria-label="Settings">
+        <label class="field">
+          <span class="field-label">model</span>
+          <select id="model">
+            <option value="tiny">tiny</option>
+            <option value="base" selected>base</option>
+            <option value="small">small</option>
+            <option value="medium">medium</option>
+            <option value="large-v3">large-v3</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">language</span>
+          <select id="language">
+            <option value="auto" selected>auto-detect</option>
+            <option value="en">english</option>
+            <option value="es">spanish</option>
+            <option value="fr">french</option>
+            <option value="de">german</option>
+            <option value="it">italian</option>
+            <option value="pt">portuguese</option>
+            <option value="nl">dutch</option>
+            <option value="ru">russian</option>
+            <option value="uk">ukrainian</option>
+            <option value="pl">polish</option>
+            <option value="tr">turkish</option>
+            <option value="ar">arabic</option>
+            <option value="he">hebrew</option>
+            <option value="hi">hindi</option>
+            <option value="ja">japanese</option>
+            <option value="ko">korean</option>
+            <option value="zh">chinese</option>
+            <option value="sv">swedish</option>
+            <option value="no">norwegian</option>
+            <option value="da">danish</option>
+            <option value="fi">finnish</option>
+            <option value="cs">czech</option>
+            <option value="el">greek</option>
+            <option value="ro">romanian</option>
+            <option value="hu">hungarian</option>
+            <option value="id">indonesian</option>
+            <option value="vi">vietnamese</option>
+            <option value="th">thai</option>
+          </select>
+        </label>
+        <div class="engine" id="engine" title="inference backend">—</div>
+      </section>
+
+      <label class="drop" id="dropzone">
+        <input id="file" type="file" accept="audio/*,video/*" hidden>
+        <span class="drop-text">drop audio or video, or <span class="link">browse</span></span>
+        <span class="drop-meta">webm · mp3 · wav · m4a · mp4 — 100 MB</span>
+      </label>
+
+      <div class="alert" id="alert" hidden></div>
+
+      <section class="transcript">
+        <div class="transcript-head">
+          <h2>transcript</h2>
+          <div class="actions">
+            <button class="btn" id="copy" type="button" disabled>copy</button>
+            <button class="btn" id="download" type="button" disabled>download .txt</button>
+          </div>
+        </div>
+        <div class="result placeholder" id="result">nothing transcribed yet</div>
+        <div class="telemetry" id="telemetry"></div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span class="mono">faster-whisper · runs on this machine</span>
+    </footer>
+  </div>
+
+  <script src="app.js?v=2"></script>
+</body>
+</html>
