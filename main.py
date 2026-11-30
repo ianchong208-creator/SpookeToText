@@ -435,7 +435,7 @@ async def summarize_transcript(transcript_id: int, refresh: bool = False):
         return {"summary": record["summary"], "model": record.get("summary_model"), "cached": True}
 
     try:
-        summary = await run_in_threadpool(llm.summarize, record["text"])
+        summary = await run_in_threadpool(llm.summarize, record["text"], record.get("language"))
     except llm.LLMError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:

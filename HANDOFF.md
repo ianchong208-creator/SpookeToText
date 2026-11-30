@@ -143,18 +143,67 @@ transcript (settings still use `localStorage`) with a real server-side history.
   verified against the stub. Install with `winget install Ollama.Ollama`, then
   `ollama pull qwen2.5:7b`.
 
+## Session 3 — real Ollama summaries
+
+Ollama is now installed and summaries run against a real local model.
+
+- Installed Ollama 0.40.19 with `winget install Ollama.Ollama` (not on `PATH`;
+  use `%LOCALAPPDATA%\Programs\Ollama\ollama.exe`).
+- Pulled `qwen2.5:3b` (1.9 GB) instead of the originally planned 7B: the 3B is
+  smaller and the GPU was already sharing ~7 GB with Whisper. Default model in
+  `llm.py` and `README.md` changed to `qwen2.5:3b`.
+- Both models run fully on the GPU (RTX 3070, 8 GB) via Ollama, alongside
+  faster-whisper `large-v3`.
+
+### Results on real transcripts
+
+| Transcript | First call | Cached | Result |
+| --- | --- | --- | --- |
+| JFK, 11 s English | 92 s (model load) | ~0.5 s | correct summary |
+| 7.9 s English ("new PC") | ~4.8 s | ~0.5 s | correct summary |
+| 2.7 s Malay ("Hai, nama saya iyan") | — | — | Malay summary |
+
+The 92 s first call is the 3B model loading into VRAM; later calls take a few
+seconds. If cold starts become annoying, keep the model resident with
+`OLLAMA_KEEP_ALIVE=30m` (Ollama's own env var) or preload it with
+`ollama run qwen2.5:3b ""` before using the app.
+
+### Malay-language fix
+
+The 3B ignored the prompt's "use the transcript's language" instruction and
+answered in English for a Malay transcript. `llm.py` now has a `LANGUAGES` map
+and `summarize(text, language=None)` appends an explicit
+"Write the summary, every action item and every topic in Malay" instruction
+(JSON keys stay English). `main.py` passes `record.get("language")` through.
+Retested: the Malay clip's summary, actions and topics now come back in Malay,
+and the English transcripts are unchanged.
+
+### Caveat on language detection
+
+Language ID is unreliable on very short clips: a 7.9 s English recording was
+detected as `ms` at 0.899 yet transcribed correctly in English. Forcing
+**english** in the dropdown avoids this. This is a Whisper limitation, not an
+app bug.
+
+### Decisions
+
+- Deterministic "tidy" cleanup stays skipped; the LLM covers cleanup.
+- The language instruction is appended to the system prompt rather than
+  relying on the transcript alone, because small models default to English.
+
 ## Current state
 
 - Server was run as `.venv\Scripts\python.exe main.py` on <http://127.0.0.1:8000>, CUDA + float16, models cached in `models/`.
 - `tiny`, `base` and `small` weights are now present after testing; `large-v3` may also have been downloaded.
-- History database at `data/transcripts.db` (git-ignored). It was emptied after testing, so the app starts with an empty list.
+- History database at `data/transcripts.db` (git-ignored). Test records were deleted after verification; older rows from earlier sessions remain.
+- Ollama is installed and `qwen2.5:3b` is pulled; the app talks to it on port 11434.
 - `.debug-uploads/` holds the browser recordings used for the language diagnosis (git-ignored, safe to delete).
 - Nothing depends on the server process; stop it with Ctrl+C / by ending the Python process.
 
 ## Follow-ups worth doing
 
-- Install Ollama and pull a model, then try `summarize` for real on a Malay and an English transcript.
-- Next step in the build order: embeddings + semantic search over saved transcripts, with timestamp citations.
+- Next step in the build order: embeddings + semantic search over saved transcripts, with timestamp citations. Ollama can serve embeddings locally too (`nomic-embed-text`).
+- Optional: keep the 3B model warm (`OLLAMA_KEEP_ALIVE=30m` or a preload) to hide the ~90 s first-call load.
 - Only if the wrong-device theory is disproved: add loudness normalisation before transcription and relax language detection (e.g. `language_detection_segments`) for very short clips.
 - Consider a short note in the UI when `STT_LLM_URL` is unreachable, rather than only after the first click.
 - If uploads are captured again for debugging, delete `.debug-uploads/` afterwards to avoid keeping private recordings.

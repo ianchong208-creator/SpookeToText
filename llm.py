@@ -15,10 +15,43 @@ import urllib.request
 from typing import Any
 
 BASE_URL = (os.environ.get("STT_LLM_URL") or "http://127.0.0.1:11434/v1").rstrip("/")
-MODEL = (os.environ.get("STT_LLM_MODEL") or "qwen2.5:7b").strip()
+MODEL = (os.environ.get("STT_LLM_MODEL") or "qwen2.5:3b").strip()
 API_KEY = (os.environ.get("STT_LLM_API_KEY") or "").strip()
 TIMEOUT = float(os.environ.get("STT_LLM_TIMEOUT") or "120")
 MAX_CHARS = 16000
+
+LANGUAGES = {
+    "ar": "Arabic",
+    "cs": "Czech",
+    "da": "Danish",
+    "de": "German",
+    "el": "Greek",
+    "en": "English",
+    "es": "Spanish",
+    "fi": "Finnish",
+    "fr": "French",
+    "he": "Hebrew",
+    "hi": "Hindi",
+    "hu": "Hungarian",
+    "id": "Indonesian",
+    "it": "Italian",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "ms": "Malay",
+    "nl": "Dutch",
+    "no": "Norwegian",
+    "pl": "Polish",
+    "pt": "Portuguese",
+    "ro": "Romanian",
+    "ru": "Russian",
+    "sv": "Swedish",
+    "th": "Thai",
+    "tl": "Filipino",
+    "tr": "Turkish",
+    "uk": "Ukrainian",
+    "vi": "Vietnamese",
+    "zh": "Chinese",
+}
 
 SYSTEM_PROMPT = """You are a precise transcript analyst. You read speech-to-text \
 transcripts and extract what they actually say.
@@ -42,7 +75,7 @@ def describe() -> dict[str, Any]:
     return {"url": BASE_URL, "model": MODEL, "max_chars": MAX_CHARS}
 
 
-def summarize(text: str) -> dict[str, Any]:
+def summarize(text: str, language: str | None = None) -> dict[str, Any]:
     """Return ``{"summary", "actions", "topics", "model"}`` for a transcript."""
     body = text.strip()
     if not body:
@@ -53,9 +86,20 @@ def summarize(text: str) -> dict[str, Any]:
     if truncated:
         prompt += "\n\nThe transcript was truncated; summarise only what is shown."
 
+    system = SYSTEM_PROMPT
+    code = (language or "").strip().lower()[:2]
+    name = LANGUAGES.get(code)
+    if name:
+        # Small models ignore "use the transcript's language" and default to
+        # English, so state the answer language outright.
+        system += (
+            f"\n\nThe transcript is in {name}. Write the summary, every action item "
+            f"and every topic in {name}. Keep the JSON keys in English."
+        )
+
     raw = _chat(
         [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": prompt},
         ]
     )

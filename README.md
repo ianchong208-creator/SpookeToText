@@ -48,7 +48,7 @@ Summarisation is optional and talks to any OpenAI-compatible chat endpoint. The 
 
 ```powershell
 winget install Ollama.Ollama
-ollama pull qwen2.5:7b
+ollama pull qwen2.5:3b
 ```
 
 Then press `summarize`. If nothing is listening you get a readable error in the app instead of a hang. Configure with:
@@ -56,7 +56,7 @@ Then press `summarize`. If nothing is listening you get a readable error in the 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `STT_LLM_URL` | `http://127.0.0.1:11434/v1` | OpenAI-compatible base URL |
-| `STT_LLM_MODEL` | `qwen2.5:7b` | Model name passed in the request |
+| `STT_LLM_MODEL` | `qwen2.5:3b` | Model name passed in the request |
 | `STT_LLM_API_KEY` | unset | Bearer token, if the endpoint needs one |
 | `STT_LLM_TIMEOUT` | `120` | Seconds to wait for the reply |
 
