@@ -223,6 +223,16 @@ function formatClock(seconds) {
   return `${mins}:${secs}`;
 }
 
+function capitalizeFirst(text) {
+  const value = String(text || "");
+  const index = value.search(/\p{L}/u);
+  if (index === -1) return value;
+  const letter = value[index];
+  const upper = letter.toLocaleUpperCase();
+  if (upper === letter) return value;
+  return value.slice(0, index) + upper + value.slice(index + 1);
+}
+
 function pickMime() {
   if (typeof MediaRecorder === "undefined") return "";
   for (const type of MIME_CANDIDATES) {
@@ -452,14 +462,16 @@ function renderTranscript(data, elapsed) {
       stamp.textContent = formatStamp(seg.start || 0);
 
       const text = document.createElement("p");
-      text.textContent = seg.text;
+      text.textContent = capitalizeFirst(seg.text);
 
       row.append(stamp, text);
       fragment.append(row);
     }
     el.result.append(fragment);
   } else {
-    el.result.textContent = lastText;
+    const text = document.createElement("p");
+    text.textContent = capitalizeFirst(lastText);
+    el.result.append(text);
   }
 
   el.copy.disabled = !hasText;

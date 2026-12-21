@@ -306,6 +306,19 @@ combined AI summary rather than an answer for the new line.
 - Those two recordings (ids 24 and 25) belong to the user and were left in
   place, indexed, and untouched.
 
+## Session 6 — larger subtitles with capitalised first letters
+
+- Every subtitle line (`renderTranscript`) now capitalises its first letter via
+  a small `capitalizeFirst` helper, leaving the stored transcript text
+  unchanged. Files exported/copied still use the raw text.
+- Subtitle text is larger: 22px desktop, 19px under 620px wide.
+- Plain-text fallback (when a transcript has no segments) renders in a `<p>` and
+  gets the same size and capitalisation.
+- Assets bumped to `?v=6`.
+- Verified: `node --check static/app.js`, `py_compile`, served page references
+  `?v=6`, both assets return 200. Helper spot-checked on lowercase, quoted,
+  numeric-prefixed and accented strings. No browser on this machine.
+
 ## Current state
 
 - Server was run as `.venv\Scripts\python.exe main.py` on <http://127.0.0.1:8000>, CUDA + float16, models cached in `models/`.
