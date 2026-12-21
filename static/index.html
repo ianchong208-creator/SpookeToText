@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SpookeToText</title>
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
   <div class="app">
@@ -40,7 +40,7 @@
 
       <section class="settings" aria-label="Settings">
         <label class="field">
-          <span class="field-label">model</span>
+          <span class="field-label">Model</span>
           <select id="model">
             <option value="tiny">tiny</option>
             <option value="base" selected>base</option>
@@ -50,7 +50,7 @@
           </select>
         </label>
         <label class="field">
-          <span class="field-label">language</span>
+          <span class="field-label">Language</span>
           <select id="language">
             <option value="auto" selected>auto-detect</option>
             <option value="en">english</option>
@@ -96,7 +96,7 @@
 
       <section class="transcript">
         <div class="transcript-head">
-          <h2>transcript</h2>
+          <h2>Transcript</h2>
           <div class="actions">
             <button class="btn" id="summarize" type="button" disabled>summarize</button>
             <button class="btn" id="copy" type="button" disabled>copy</button>
@@ -107,7 +107,7 @@
         <div class="telemetry" id="telemetry"></div>
 
         <section class="summary" id="summary" aria-label="Summary" hidden>
-          <h3 class="summary-label">summary</h3>
+          <h3 class="summary-label">Summary</h3>
           <p class="summary-text" id="summary-text"></p>
           <ul class="summary-actions" id="summary-actions" hidden></ul>
           <div class="summary-topics" id="summary-topics"></div>
@@ -116,7 +116,7 @@
 
       <section class="qa" aria-label="Ask this transcript">
         <div class="qa-head">
-          <h2>ask this transcript <span class="qa-count" id="qa-count"></span></h2>
+          <h2>Ask this transcript <span class="qa-count" id="qa-count"></span></h2>
         </div>
         <form class="qa-form" id="qa-form">
           <input id="qa-input" type="search" placeholder="ask about this recording" autocomplete="off" spellcheck="false" aria-label="Ask a question about this transcript">
@@ -131,7 +131,7 @@
 
       <section class="history" aria-label="Transcript history">
         <div class="history-head">
-          <h2>history <span class="history-count" id="history-count"></span></h2>
+          <h2>History <span class="history-count" id="history-count"></span></h2>
           <label class="search">
             <input id="search" type="search" placeholder="search transcripts" autocomplete="off" spellcheck="false" aria-label="Search transcripts">
           </label>
@@ -146,6 +146,6 @@
     </footer>
   </div>
 
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

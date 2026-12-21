@@ -306,18 +306,20 @@ combined AI summary rather than an answer for the new line.
 - Those two recordings (ids 24 and 25) belong to the user and were left in
   place, indexed, and untouched.
 
-## Session 6 — larger subtitles with capitalised first letters
+## Session 6 — larger, capitalised section labels with even spacing
 
-- Every subtitle line (`renderTranscript`) now capitalises its first letter via
-  a small `capitalizeFirst` helper, leaving the stored transcript text
-  unchanged. Files exported/copied still use the raw text.
-- Subtitle text is larger: 22px desktop, 19px under 620px wide.
-- Plain-text fallback (when a transcript has no segments) renders in a `<p>` and
-  gets the same size and capitalisation.
-- Assets bumped to `?v=6`.
+- Section labels start with a capital letter: **Model**, **Language**,
+  **Transcript**, **Summary**, **Ask this transcript**, **History**.
+- Labels are larger: field labels 13px (was 11px), section headings 16px (was
+  12px), summary label 14px (was 11px). Headings stay mono.
+- Section rhythm is even: Transcript, Ask this transcript and History all start
+  40px below the previous block (`margin-top: 40px`), have a 28px minimum head
+  height and 12px padding below the heading before the hairline.
+- Transcript subtitle text is unchanged (17px, original wording/case).
+- `DESIGN.md` rule 6 and type table updated to match.
+- Assets bumped to `?v=7`.
 - Verified: `node --check static/app.js`, `py_compile`, served page references
-  `?v=6`, both assets return 200. Helper spot-checked on lowercase, quoted,
-  numeric-prefixed and accented strings. No browser on this machine.
+  `?v=7`, both assets return 200. No browser on this machine for a visual check.
 
 ## Current state
 
