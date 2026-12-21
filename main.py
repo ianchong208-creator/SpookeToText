@@ -51,8 +51,9 @@ _CUDA_DLL_DIRS = _register_cuda_dlls()
 
 import av
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from faster_whisper import WhisperModel
@@ -71,6 +72,12 @@ GLOSSARY_PATH = BASE_DIR / "glossary.txt"
 MODEL_CHOICES = ("tiny", "base", "small", "medium", "large-v3")
 DEFAULT_MODEL = "base"
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
+
+# Passages for semantic search: short enough to stay specific, long enough to
+# carry context, with one segment of overlap between neighbours.
+CHUNK_CHARS = 600
+CHUNK_SECONDS = 45.0
+_index_lock = threading.Lock()
 
 # STT_DEBUG_UPLOADS=<dir> keeps a copy of every received file, for diagnosing
 # microphone/decoding problems. Off unless set.
@@ -290,6 +297,92 @@ def _transcribe(model: WhisperModel, audio: np.ndarray, language: Optional[str])
     return collected, info
 
 
+# ---------- semantic index ----------
+
+
+def _chunk_transcript(record: dict) -> list[dict]:
+    """Split a transcript into overlapping passages for embedding."""
+    segments = [
+        segment
+        for segment in record.get("segments") or []
+        if (segment.get("text") or "").strip()
+    ]
+    duration = float(record.get("duration") or 0)
+
+    if not segments:
+        text = (record.get("text") or "").strip()
+        if not text:
+            return []
+        return [{"idx": 0, "start": 0.0, "end": duration, "text": text}]
+
+    chunks: list[dict] = []
+    index = 0
+    count = len(segments)
+    while index < count:
+        start = index
+        chars = 0
+        while index < count:
+            chars += len(segments[index]["text"].strip())
+            index += 1
+            span = float(segments[index - 1].get("end") or 0) - float(
+                segments[start].get("start") or 0
+            )
+            if chars >= CHUNK_CHARS or span >= CHUNK_SECONDS:
+                break
+
+        window = segments[start:index]
+        chunks.append(
+            {
+                "idx": len(chunks),
+                "start": float(window[0].get("start") or 0),
+                "end": float(window[-1].get("end") or 0),
+                "text": " ".join(segment["text"].strip() for segment in window),
+            }
+        )
+        # Repeat the last segment as context for the next passage.
+        if index < count and len(window) > 1:
+            index -= 1
+    return chunks
+
+
+def _index_transcript(transcript_id: int) -> int:
+    """Embed and store a transcript's passages. Returns the passage count."""
+    with _index_lock:
+        record = STORE.get(transcript_id)
+        if record is None:
+            return 0
+        chunks = _chunk_transcript(record)
+        if not chunks:
+            return 0
+        documents = [f"{record['title']}\n{chunk['text']}" for chunk in chunks]
+        vectors = llm.embed_documents(documents)
+        for chunk, vector in zip(chunks, vectors):
+            chunk["embedding"] = vector
+        return STORE.replace_chunks(transcript_id, chunks, llm.EMBED_MODEL)
+
+
+def _index_safely(transcript_id: int) -> None:
+    """Background hook: never let an indexing failure affect transcription."""
+    try:
+        count = _index_transcript(transcript_id)
+        if count:
+            log.info("Indexed transcript %s (%d passage(s)).", transcript_id, count)
+    except Exception as exc:
+        log.warning("Could not index transcript %s: %s", transcript_id, exc)
+
+
+def _ensure_index() -> int:
+    """Backfill transcripts that have no passages for the current model."""
+    pending = STORE.pending_transcripts(llm.EMBED_MODEL)
+    indexed = 0
+    for transcript_id in pending:
+        if _index_transcript(transcript_id):
+            indexed += 1
+    if indexed:
+        log.info("Indexed %d transcript(s) for semantic search.", indexed)
+    return indexed
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -311,11 +404,13 @@ def info():
         "loaded_models": sorted(_models),
         "glossary_terms": glossary_count(),
         "llm": llm.describe(),
+        "index": STORE.index_status(llm.EMBED_MODEL),
     }
 
 
 @app.post("/api/transcribe")
 async def transcribe(
+    background: BackgroundTasks,
     file: UploadFile = File(...),
     language: Optional[str] = Form(None),
     model: str = Form(DEFAULT_MODEL),
@@ -386,6 +481,9 @@ async def transcribe(
         log.exception("Could not save the transcript to the history database")
         transcript_id = None
 
+    if transcript_id is not None:
+        background.add_task(_index_safely, transcript_id)
+
     return {
         "id": transcript_id,
         "text": text,
@@ -444,6 +542,87 @@ async def summarize_transcript(transcript_id: int, refresh: bool = False):
 
     await run_in_threadpool(STORE.set_summary, transcript_id, summary, summary["model"])
     return {"summary": summary, "model": summary["model"], "cached": False}
+
+
+# ---------- semantic search / Q&A ----------
+
+
+class QARequest(BaseModel):
+    question: str
+    limit: int = 6
+
+
+@app.get("/api/index")
+def index_status():
+    return STORE.index_status(llm.EMBED_MODEL)
+
+
+@app.post("/api/index")
+async def build_index():
+    try:
+        indexed = await run_in_threadpool(_ensure_index)
+    except llm.LLMError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        log.exception("Indexing failed")
+        raise HTTPException(status_code=500, detail=f"Could not index transcripts: {exc}") from exc
+    return {"newly_indexed": indexed, "index": STORE.index_status(llm.EMBED_MODEL)}
+
+
+@app.post("/api/qa")
+async def ask(request: QARequest):
+    question = (request.question or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Ask a question first.")
+
+    status = STORE.index_status(llm.EMBED_MODEL)
+    if status["transcripts"] == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="No saved transcripts yet. Transcribe something before asking questions.",
+        )
+
+    limit = max(1, min(int(request.limit or 6), 12))
+    try:
+        indexed = await run_in_threadpool(_ensure_index)
+        vector = await run_in_threadpool(llm.embed_query, question)
+        passages = await run_in_threadpool(
+            STORE.search_chunks, vector, limit, llm.EMBED_MODEL
+        )
+        if not passages:
+            raise HTTPException(
+                status_code=400,
+                detail="No transcript passages are indexed yet. Try again in a moment.",
+            )
+        reply = await run_in_threadpool(llm.answer, question, passages)
+    except llm.LLMError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.exception("Semantic search failed")
+        raise HTTPException(status_code=500, detail=f"Could not answer that: {exc}") from exc
+
+    sources = [
+        {
+            "transcript_id": passage["transcript_id"],
+            "title": passage["title"],
+            "created_at": passage["created_at"],
+            "start": passage["start"],
+            "end": passage["end"],
+            "score": passage["score"],
+            "text": (passage["text"] or "")[:500],
+        }
+        for passage in passages
+    ]
+    return {
+        "answer": reply,
+        "sources": sources,
+        "model": llm.MODEL,
+        "embed_model": llm.EMBED_MODEL,
+        "newly_indexed": indexed,
+        "index": STORE.index_status(llm.EMBED_MODEL),
+    }
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

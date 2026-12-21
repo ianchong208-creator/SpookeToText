@@ -191,18 +191,100 @@ app bug.
 - The language instruction is appended to the system prompt rather than
   relying on the transcript alone, because small models default to English.
 
+## Session 4 — semantic questions over the history
+
+The build order's last item: ask a question and get an answer drawn from all
+saved transcripts, with timestamped citations.
+
+### How it works
+
+- `nomic-embed-text` (274 MB, 768-dim) runs in Ollama. Pulled with
+  `ollama pull nomic-embed-text`. It is small enough to coexist with the 3B
+  chat model and Whisper on the 8 GB card.
+- `store.py` gains a `chunks` table (`transcript_id`, `idx`, `start`, `end`,
+  `text`, float32 `embedding` BLOB, `dims`, `model`) with `ON DELETE CASCADE`,
+  so deleting a transcript removes its passages too. Vectors are normalised on
+  write, so ranking is a dot product.
+- Transcripts are chunked into passages of ~600 characters or 45 seconds,
+  repeating the last segment as overlap. Very short clips stay one passage.
+- Search is brute-force cosine over every stored passage. At local scale (a few
+  thousand passages) this is faster than adding a vector database, and keeps
+  the app dependency-free.
+- `llm.py` gains `embed_documents()`, `embed_query()` and `answer()`. nomic gets
+  its `search_document: ` / `search_query: ` task prefixes automatically; other
+  embedding models do not. The answer prompt forbids invented facts, requires
+  `[n]` citations, and tells the model to say when the passages do not answer
+  the question.
+- Index maintenance: after a successful transcription, a FastAPI background
+  task embeds the new record. Anything unindexed is backfilled on the first
+  question (or `POST /api/index`). Changing `STT_EMBED_MODEL` makes old passages
+  stale; they are ignored, and each transcript is re-embedded next time.
+- New endpoints: `GET /api/index`, `POST /api/index`, `POST /api/qa`
+  (`{"question": "...", "limit": 6}`). `/api/info` now reports index counts and
+  the embedding model.
+
+### Frontend
+
+- New *ask transcripts* section between the transcript and history: question
+  field, `ask` button, answer, clickable sources (`[n] · 0:34–0:58 · title`),
+  and a mono meta line with the chat model, embedding model and passage count.
+- Clicking a source opens that transcript and flashes/scrolls to the nearest
+  segment. Segment rows now carry `data-start`.
+- The heading shows `· N passages` (or `· indexed/total` while pending).
+- Built from existing tokens; no gradients, no red, mono for machine data.
+  Assets bumped to `?v=4`.
+
+### Verified
+
+- Store round-trip in a temp database: chunk insert, cosine search, status
+  counts, cascade delete to zero chunks.
+- Real Ollama run: asked "What does the speaker ask Americans to do for their
+  country?" over a fresh JFK transcript. Answer: "Ask what you can do for your
+  country. This is stated in [1]." Top hit scored 0.809 and was the correct
+  passage.
+- First question took 10.8 s because it backfilled 7 old transcripts and loaded
+  the embedding model; warm repeats took 0.2–0.3 s.
+- Malay question ("Siapa nama orang yang bercakap dalam rakaman ini?") was
+  answered in Malay, correctly saying the name was not mentioned.
+- Unanswerable question ("What is the capital of France?") produced "The
+  capital of France is not mentioned in the given passages." — no invention.
+- Deleting a transcript removed its passages (`chunks: 8 → 7`).
+- `py_compile`, `node --check`, and an HTML/JS element-id cross-check pass.
+  Still no browser binary on this machine, so the new panel is not visually
+  verified.
+
+### Caveats
+
+- Passages are always returned to the UI (top 6 by default), even when the
+  answer says the question is not covered. A cosine threshold is hard to set
+  across languages, so the sources stay as raw evidence.
+- The answer language follows the model's reading of the question; there is no
+  language-detection step for typed text.
+- The 3B does not always inline-cite `[n]` even when asked. The clickable
+  source list under the answer is built from retrieval, not from the model, so
+  the evidence is always present even when the prose omits a citation.
+- Only the embedding model's name is stored per passage, not a version/digest;
+  re-pulling the same tag with different weights would not trigger a rebuild.
+- Search is O(passages) per question; fine for a local history, worth revisiting
+  only if the database grows very large.
+
 ## Current state
 
 - Server was run as `.venv\Scripts\python.exe main.py` on <http://127.0.0.1:8000>, CUDA + float16, models cached in `models/`.
 - `tiny`, `base` and `small` weights are now present after testing; `large-v3` may also have been downloaded.
-- History database at `data/transcripts.db` (git-ignored). Test records were deleted after verification; older rows from earlier sessions remain.
-- Ollama is installed and `qwen2.5:3b` is pulled; the app talks to it on port 11434.
+- History database at `data/transcripts.db` (git-ignored). All test records were deleted after verification, so it starts empty (and the index is empty too).
+- Ollama is installed with `qwen2.5:3b` (summaries/answers) and `nomic-embed-text` (semantic index); the app talks to it on port 11434.
 - `.debug-uploads/` holds the browser recordings used for the language diagnosis (git-ignored, safe to delete).
 - Nothing depends on the server process; stop it with Ctrl+C / by ending the Python process.
 
 ## Follow-ups worth doing
 
-- Next step in the build order: embeddings + semantic search over saved transcripts, with timestamp citations. Ollama can serve embeddings locally too (`nomic-embed-text`).
+- Hybrid retrieval: blend FTS5 keyword hits with vector hits so exact names and
+  numbers are not lost to an embedding.
+- Optional: hide sources below a relevance floor, or mark them as "possibly
+  related" when the answer says the question is not covered.
+- Refresh the `· N passages` count after a transcription's background index
+  finishes, instead of waiting for the next `/api/info`.
 - Optional: keep the 3B model warm (`OLLAMA_KEEP_ALIVE=30m` or a preload) to hide the ~90 s first-call load.
 - Only if the wrong-device theory is disproved: add loudness normalisation before transcription and relax language detection (e.g. `language_detection_segments`) for very short clips.
 - Consider a short note in the UI when `STT_LLM_URL` is unreachable, rather than only after the first click.
@@ -220,3 +302,5 @@ Optional environment variables:
 
 - `STT_DEVICE=cuda` / `cpu` — force or disable the GPU.
 - `STT_DEBUG_UPLOADS=<dir>` — save copies of received audio.
+- `STT_LLM_MODEL` / `STT_LLM_URL` — chat model and endpoint.
+- `STT_EMBED_MODEL` / `STT_EMBED_TIMEOUT` — embedding model and timeout.

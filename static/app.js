@@ -21,6 +21,14 @@ const el = {
   summaryActions: document.getElementById("summary-actions"),
   summaryTopics: document.getElementById("summary-topics"),
   summarize: document.getElementById("summarize"),
+  qaForm: document.getElementById("qa-form"),
+  qaInput: document.getElementById("qa-input"),
+  qaAsk: document.getElementById("qa-ask"),
+  qaResult: document.getElementById("qa-result"),
+  qaText: document.getElementById("qa-text"),
+  qaSources: document.getElementById("qa-sources"),
+  qaMeta: document.getElementById("qa-meta"),
+  qaCount: document.getElementById("qa-count"),
   history: document.getElementById("history"),
   historyCount: document.getElementById("history-count"),
   historyMore: document.getElementById("history-more"),
@@ -67,6 +75,8 @@ let historyOffset = 0;
 let historyTotal = 0;
 let searchQuery = "";
 let searchTimer = 0;
+let qaBusy = false;
+let indexInfo = null;
 
 /* ---------- waveform ---------- */
 
@@ -206,6 +216,13 @@ function formatStamp(seconds) {
   return `${mins}:${secs}`;
 }
 
+function formatClock(seconds) {
+  const total = Math.max(0, Math.floor(seconds || 0));
+  const mins = Math.floor(total / 60);
+  const secs = String(total % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
 function pickMime() {
   if (typeof MediaRecorder === "undefined") return "";
   for (const type of MIME_CANDIDATES) {
@@ -243,6 +260,7 @@ async function checkServer() {
     el.status.className = `status ${onGpu ? "ok" : "warn"}`;
     el.engine.textContent = backend;
     el.chromeNote.textContent = onGpu ? "local · gpu ready" : "local · cpu";
+    setIndexStatus(data.index);
 
     if (onGpu) {
       el.status.title = "";
@@ -423,6 +441,7 @@ function renderTranscript(data, elapsed) {
     for (const seg of segments) {
       const row = document.createElement("div");
       row.className = "seg";
+      row.dataset.start = String(seg.start || 0);
 
       const stamp = document.createElement("span");
       stamp.className = "ts";
@@ -651,6 +670,115 @@ async function summarizeCurrent() {
   }
 }
 
+/* ---------- semantic questions ---------- */
+
+function setIndexStatus(index) {
+  if (!index) return;
+  indexInfo = index;
+  if (!index.transcripts) {
+    el.qaCount.textContent = "";
+    return;
+  }
+  if (index.pending > 0) {
+    el.qaCount.textContent = `· ${index.indexed}/${index.transcripts} indexed`;
+  } else {
+    const passages = index.chunks === 1 ? "passage" : "passages";
+    el.qaCount.textContent = `· ${index.chunks} ${passages}`;
+  }
+}
+
+function renderAnswer(data) {
+  const answer = typeof data.answer === "string" ? data.answer.trim() : "";
+  el.qaText.textContent = answer || "the model returned no answer";
+
+  const sources = Array.isArray(data.sources) ? data.sources : [];
+  const fragment = document.createDocumentFragment();
+  sources.forEach((source, i) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "qa-source";
+    button.dataset.id = String(source.transcript_id);
+    button.dataset.start = String(source.start || 0);
+
+    const number = document.createElement("span");
+    number.className = "qa-source-n";
+    number.textContent = `[${i + 1}]`;
+
+    const when = document.createElement("span");
+    when.className = "qa-source-when";
+    when.textContent = `${formatClock(source.start)}–${formatClock(source.end)}`;
+
+    const title = document.createElement("span");
+    title.className = "qa-source-title";
+    title.textContent = source.title || "untitled";
+
+    button.append(number, when, title);
+    fragment.append(button);
+  });
+  el.qaSources.replaceChildren(fragment);
+
+  const bits = [data.model, data.embed_model].filter(Boolean);
+  if (sources.length) {
+    const passages = sources.length === 1 ? "passage" : "passages";
+    bits.push(`${sources.length} ${passages}`);
+  }
+  el.qaMeta.textContent = bits.join("  ·  ");
+  el.qaResult.hidden = false;
+
+  if (data.index) setIndexStatus(data.index);
+}
+
+async function askQuestion(event) {
+  event.preventDefault();
+  const question = el.qaInput.value.trim();
+  if (!question || qaBusy) return;
+
+  qaBusy = true;
+  el.qaAsk.disabled = true;
+  el.qaAsk.textContent = "thinking…";
+  el.qaCount.textContent = "· searching";
+  hideAlert();
+
+  try {
+    const res = await fetch("/api/qa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const detail = data && data.detail ? data.detail : `Server error (${res.status})`;
+      throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+    renderAnswer(data);
+  } catch (err) {
+    showAlert(err.message || "Could not answer that question.");
+    setIndexStatus(indexInfo);
+  } finally {
+    qaBusy = false;
+    el.qaAsk.disabled = false;
+    el.qaAsk.textContent = "ask";
+  }
+}
+
+function focusSegment(start) {
+  const rows = el.result.querySelectorAll(".seg");
+  let best = null;
+  let bestDelta = Infinity;
+  for (const row of rows) {
+    const value = Number(row.dataset.start);
+    const delta = Number.isFinite(value) ? Math.abs(value - start) : Infinity;
+    if (delta < bestDelta) {
+      best = row;
+      bestDelta = delta;
+    }
+  }
+  if (!best) return;
+  best.classList.add("flash");
+  best.scrollIntoView({ block: "center", behavior: "smooth" });
+  setTimeout(() => best.classList.remove("flash"), 1800);
+}
+
 /* ---------- actions ---------- */
 
 async function copyTranscript() {
@@ -733,6 +861,16 @@ el.history.addEventListener("click", (event) => {
 });
 
 el.historyMore.addEventListener("click", () => loadHistory({ append: true }));
+
+el.qaForm.addEventListener("submit", askQuestion);
+
+el.qaSources.addEventListener("click", (event) => {
+  const source = event.target.closest(".qa-source");
+  if (!source) return;
+  const id = Number(source.dataset.id);
+  const start = Number(source.dataset.start);
+  openTranscript(id).then(() => focusSegment(start));
+});
 
 el.search.addEventListener("input", () => {
   clearTimeout(searchTimer);

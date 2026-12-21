@@ -6,7 +6,9 @@ so deleting cached Whisper weights never deletes the user's history.
 
 from __future__ import annotations
 
+import array
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -55,6 +57,22 @@ CREATE TRIGGER IF NOT EXISTS transcripts_au AFTER UPDATE OF title, text ON trans
     VALUES ('delete', old.id, old.title, old.text);
     INSERT INTO transcripts_fts(rowid, title, text) VALUES (new.id, new.title, new.text);
 END;
+
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    transcript_id INTEGER NOT NULL REFERENCES transcripts(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL,
+    start REAL,
+    end REAL,
+    text TEXT NOT NULL,
+    embedding BLOB NOT NULL,
+    dims INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS chunks_transcript ON chunks(transcript_id);
+CREATE INDEX IF NOT EXISTS chunks_model ON chunks(model);
 """
 
 
@@ -158,6 +176,116 @@ class Store:
             self._db.commit()
             return cur.rowcount > 0
 
+    # ---------- semantic index ----------
+
+    def replace_chunks(
+        self, transcript_id: int, chunks: list[dict[str, Any]], model: str
+    ) -> int:
+        """Replace every stored passage for one transcript."""
+        created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        rows = []
+        for chunk in chunks:
+            vector = _normalise(chunk["embedding"])
+            rows.append(
+                (
+                    transcript_id,
+                    chunk["idx"],
+                    chunk.get("start"),
+                    chunk.get("end"),
+                    chunk["text"],
+                    _pack_vector(vector),
+                    len(vector),
+                    model,
+                    created,
+                )
+            )
+        with self._lock:
+            self._db.execute("DELETE FROM chunks WHERE transcript_id = ?", (transcript_id,))
+            if rows:
+                self._db.executemany(
+                    """
+                    INSERT INTO chunks
+                        (transcript_id, idx, start, end, text, embedding, dims, model, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows,
+                )
+            self._db.commit()
+        return len(rows)
+
+    def pending_transcripts(self, model: str) -> list[int]:
+        """Ids that have no passages embedded with the current model."""
+        with self._lock:
+            rows = self._db.execute(
+                """
+                SELECT t.id FROM transcripts t
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM chunks c
+                    WHERE c.transcript_id = t.id AND c.model = ?
+                )
+                ORDER BY t.id
+                """,
+                (model,),
+            ).fetchall()
+        return [int(row["id"]) for row in rows]
+
+    def index_status(self, model: str) -> dict[str, Any]:
+        with self._lock:
+            total = int(self._db.execute("SELECT count(*) FROM transcripts").fetchone()[0])
+            chunks = int(
+                self._db.execute("SELECT count(*) FROM chunks WHERE model = ?", (model,)).fetchone()[0]
+            )
+            indexed = int(
+                self._db.execute(
+                    "SELECT count(DISTINCT transcript_id) FROM chunks WHERE model = ?", (model,)
+                ).fetchone()[0]
+            )
+        return {
+            "model": model,
+            "transcripts": total,
+            "indexed": indexed,
+            "pending": max(0, total - indexed),
+            "chunks": chunks,
+        }
+
+    def search_chunks(
+        self, query: list[float], limit: int = 6, model: Optional[str] = None
+    ) -> list[dict[str, Any]]:
+        """Rank stored passages by cosine similarity to ``query``."""
+        probe = _normalise(query)
+        sql = """
+            SELECT c.transcript_id, c.idx, c.start, c.end, c.text, c.embedding,
+                   c.dims, t.title, t.created_at
+            FROM chunks c JOIN transcripts t ON t.id = c.transcript_id
+        """
+        params: tuple[Any, ...] = ()
+        if model is not None:
+            sql += " WHERE c.model = ?"
+            params = (model,)
+        with self._lock:
+            rows = self._db.execute(sql, params).fetchall()
+
+        scored: list[dict[str, Any]] = []
+        for row in rows:
+            if row["dims"] != len(probe):
+                continue
+            vector = _unpack_vector(row["embedding"])
+            score = sum(a * b for a, b in zip(probe, vector))
+            scored.append(
+                {
+                    "transcript_id": int(row["transcript_id"]),
+                    "idx": int(row["idx"]),
+                    "start": row["start"],
+                    "end": row["end"],
+                    "text": row["text"],
+                    "title": row["title"],
+                    "created_at": row["created_at"],
+                    "score": round(score, 6),
+                }
+            )
+        scored.sort(key=lambda item: item["score"], reverse=True)
+        return scored[: max(1, limit)]
+
     # ---------- reads ----------
 
     def get(self, transcript_id: int) -> Optional[dict[str, Any]]:
@@ -226,3 +354,21 @@ def _loads(raw: Optional[str], fallback):
         return json.loads(raw)
     except json.JSONDecodeError:
         return fallback
+
+
+def _normalise(vector: list[float]) -> list[float]:
+    """Scale a vector to unit length so ranking is a plain dot product."""
+    norm = math.sqrt(sum(value * value for value in vector))
+    if not norm:
+        return list(vector)
+    return [value / norm for value in vector]
+
+
+def _pack_vector(vector: list[float]) -> bytes:
+    return array.array("f", vector).tobytes()
+
+
+def _unpack_vector(blob: bytes) -> array.array:
+    vector = array.array("f")
+    vector.frombytes(blob)
+    return vector

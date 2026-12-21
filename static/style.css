@@ -475,6 +475,119 @@ h2 {
   color: var(--faint);
 }
 
+/* ---------- ask transcripts ---------- */
+
+.qa {
+  margin-top: 40px;
+}
+
+.qa-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.qa-count {
+  margin-left: 6px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.qa-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0 0;
+}
+
+.qa-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0 7px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14.5px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.qa-form input::placeholder { color: var(--faint); }
+.qa-form input:hover { border-bottom-color: var(--muted); }
+.qa-form input:focus-visible { border-bottom-color: var(--text); outline: none; }
+
+.qa-result {
+  max-width: 68ch;
+  margin-top: 22px;
+}
+
+.qa-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  text-wrap: pretty;
+}
+
+.qa-sources {
+  display: flex;
+  flex-direction: column;
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.qa-source {
+  display: grid;
+  grid-template-columns: 26px 96px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.qa-source:hover { color: var(--text); }
+
+.qa-source-n,
+.qa-source-when {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.qa-source-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+
+.qa-meta {
+  margin-top: 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.seg.flash {
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+}
+
 /* ---------- history ---------- */
 
 .history {

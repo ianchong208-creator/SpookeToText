@@ -35,12 +35,30 @@ Alternatively: `python main.py`.
 - **Language**: leave on *auto-detect* or pick a language for better accuracy.
 - **History**: every transcript with speech is saved in a local SQLite database and listed below the transcript. Click a row to reopen it, search the list by any word, delete with `×`. The last transcript is reopened on load.
 - **Summary**: press `summarize` to have a local LLM produce a summary, action items and topics for the open transcript. See [Summaries](#summaries-with-a-local-llm).
+- **Ask**: type a question in *ask transcripts* to search the meaning of everything you have saved and get an answer with timestamped sources. See [Semantic questions](#semantic-questions).
 
 Transcripts are shown with per-segment timestamps, plus a telemetry line with the measured realtime factor, detected language and the backend that ran the job. They can be copied or downloaded as `.txt`.
 
 ## Transcript history
 
 History lives in `data/transcripts.db` (SQLite with FTS5 full-text search), outside `models/`, so deleting cached weights never deletes transcripts. The database is git-ignored and never leaves the machine. Deleting the file resets the history.
+
+## Semantic questions
+
+Ask questions across every saved transcript, not just keyword matches. The same database holds an embedding index: transcripts are split into passages of roughly 45 seconds (with one segment of overlap), each passage is embedded with [nomic-embed-text](https://ollama.com/library/nomic-embed-text), and a question is answered from the closest passages.
+
+```powershell
+ollama pull nomic-embed-text
+```
+
+The index is built automatically: right after each transcription when Ollama is running, and on the first question for anything older. The first question may take a little longer while it embeds existing history and loads the model. Retrieved passages are listed under each answer with timestamped, clickable links that jump to that moment in the transcript; the model is asked to cite them as `[1]`, `[2]` when it answers. Answers follow the language of the question.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `STT_EMBED_MODEL` | `nomic-embed-text` | Embedding model name |
+| `STT_EMBED_TIMEOUT` | `120` | Seconds to wait for embeddings |
+
+`GET /api/index` reports how many transcripts are indexed; `POST /api/index` backfills pending ones. If the embedding model is unavailable, transcription, history and summaries keep working — only asking fails, with a readable error.
 
 ## Summaries with a local LLM
 
@@ -93,6 +111,9 @@ Check which backend is live via the status line in the header (or `GET /api/info
 | GET    | `/api/transcripts/{id}` | One transcript with segments and summary           |
 | DELETE | `/api/transcripts/{id}` | Remove a transcript                                |
 | POST   | `/api/transcripts/{id}/summary` | Summarise with the configured LLM (`refresh=true` to redo) |
+| GET    | `/api/index`     | Passage index status (`indexed`, `pending`, `chunks`)    |
+| POST   | `/api/index`     | Embed any transcripts not yet indexed                   |
+| POST   | `/api/qa`        | JSON `{"question": "…", "limit": 6}` — answer + sources |
 
 Example:
 

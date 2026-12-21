@@ -20,6 +20,21 @@ API_KEY = (os.environ.get("STT_LLM_API_KEY") or "").strip()
 TIMEOUT = float(os.environ.get("STT_LLM_TIMEOUT") or "120")
 MAX_CHARS = 16000
 
+EMBED_MODEL = (os.environ.get("STT_EMBED_MODEL") or "nomic-embed-text").strip()
+EMBED_TIMEOUT = float(os.environ.get("STT_EMBED_TIMEOUT") or "120")
+EMBED_MAX_CHARS = 8000
+
+QA_PROMPT = """You answer questions using only the numbered transcript passages you are given.
+
+Rules:
+- Cite the passages you rely on as [1], [2], … directly in the answer.
+- If the passages do not contain the answer, say so plainly. Do not guess.
+- Never add facts, names, numbers or opinions that are not in the passages.
+- Answer in the same language as the question.
+- Be concise: 1-4 sentences unless the question asks for a list or steps.
+- No markdown headings, no code fences."""
+
+
 LANGUAGES = {
     "ar": "Arabic",
     "cs": "Czech",
@@ -72,7 +87,12 @@ class LLMError(RuntimeError):
 
 
 def describe() -> dict[str, Any]:
-    return {"url": BASE_URL, "model": MODEL, "max_chars": MAX_CHARS}
+    return {
+        "url": BASE_URL,
+        "model": MODEL,
+        "max_chars": MAX_CHARS,
+        "embed_model": EMBED_MODEL,
+    }
 
 
 def summarize(text: str, language: str | None = None) -> dict[str, Any]:
@@ -106,6 +126,112 @@ def summarize(text: str, language: str | None = None) -> dict[str, Any]:
     parsed = _parse(raw)
     parsed["model"] = MODEL
     return parsed
+
+
+def embed_documents(texts: list[str]) -> list[list[float]]:
+    """Embed passages for storage. Empty input returns an empty list."""
+    if not texts:
+        return []
+    prefix = _embed_prefix("search_document: ")
+    return _embed([prefix + text for text in texts])
+
+
+def embed_query(text: str) -> list[float]:
+    prefix = _embed_prefix("search_query: ")
+    vectors = _embed([prefix + text.strip()])
+    return vectors[0]
+
+
+def answer(question: str, passages: list[dict[str, Any]]) -> str:
+    """Answer a question from retrieved passages, citing them as [n]."""
+    question = question.strip()
+    if not question:
+        raise LLMError("Ask a question first.")
+    if not passages:
+        raise LLMError("No passages were found for that question.")
+
+    blocks = []
+    used = 0
+    for number, passage in enumerate(passages, start=1):
+        text = (passage.get("text") or "").strip()
+        if not text:
+            continue
+        if used and used + len(text) > EMBED_MAX_CHARS:
+            break
+        used += len(text)
+        stamp = f"{_stamp(passage.get('start'))}–{_stamp(passage.get('end'))}"
+        title = (passage.get("title") or "untitled").strip()
+        blocks.append(f"[{number}] {title} · {stamp}\n{text}")
+
+    prompt = "Passages:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question[:2000]}"
+    raw = _chat(
+        [
+            {"role": "system", "content": QA_PROMPT},
+            {"role": "user", "content": prompt},
+        ]
+    )
+    reply = raw.strip()
+    if not reply:
+        raise LLMError("The model returned an empty answer.")
+    return reply
+
+
+def _embed_prefix(prefix: str) -> str:
+    """nomic-embed-text expects task prefixes; other models usually do not."""
+    return prefix if "nomic" in EMBED_MODEL.lower() else ""
+
+
+def _embed(inputs: list[str]) -> list[list[float]]:
+    payload = json.dumps({"model": EMBED_MODEL, "input": inputs}).encode("utf-8")
+    request = urllib.request.Request(
+        f"{BASE_URL}/embeddings",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    if API_KEY:
+        request.add_header("Authorization", f"Bearer {API_KEY}")
+
+    try:
+        with urllib.request.urlopen(request, timeout=EMBED_TIMEOUT) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300].strip()
+        hint = ""
+        if exc.code == 404:
+            hint = f" Is the embedding model '{EMBED_MODEL}' pulled? Try: ollama pull {EMBED_MODEL}"
+        raise LLMError(f"The embedding endpoint returned HTTP {exc.code}.{hint} {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise LLMError(
+            f"No embedding endpoint at {BASE_URL}. Start Ollama (ollama serve) and pull "
+            f"the embedding model (ollama pull {EMBED_MODEL}), or set STT_LLM_URL."
+        ) from exc
+    except TimeoutError as exc:
+        raise LLMError(
+            f"The embedding model at {BASE_URL} did not answer within {EMBED_TIMEOUT:.0f}s."
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise LLMError("The embedding endpoint returned something that is not JSON.") from exc
+
+    try:
+        items = sorted(data["data"], key=lambda item: item.get("index", 0))
+        vectors = [list(map(float, item["embedding"])) for item in items]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise LLMError("The embedding response did not contain vectors.") from exc
+
+    if len(vectors) != len(inputs):
+        raise LLMError(
+            f"The embedding endpoint returned {len(vectors)} vectors for {len(inputs)} inputs."
+        )
+    return vectors
+
+
+def _stamp(seconds: Any) -> str:
+    try:
+        total = max(0, int(float(seconds)))
+    except (TypeError, ValueError):
+        total = 0
+    return f"{total // 60:02d}:{total % 60:02d}"
 
 
 def _chat(messages: list[dict[str, str]]) -> str:
