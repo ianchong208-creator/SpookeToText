@@ -493,6 +493,13 @@ function renderTranscript(data, elapsed) {
     el.summary.hidden = true;
   }
 
+  if (data.qa && typeof data.qa === "object" && typeof data.qa.answer === "string") {
+    renderAnswer(data.qa);
+    if (typeof data.qa.question === "string") el.qaInput.value = data.qa.question;
+  } else {
+    clearAnswer();
+  }
+
   markActiveRow(currentId);
 }
 

@@ -35,7 +35,7 @@ Alternatively: `python main.py`.
 - **Language**: leave on *auto-detect* or pick a language for better accuracy.
 - **History**: every transcript with speech is saved in a local SQLite database and listed below the transcript. Click a row to reopen it, search the list by any word, delete with `×`. The last transcript is reopened on load. Each recording keeps its own AI summary: when one exists it is saved with that transcript and shown as a preview under its row.
 - **Summary**: press `summarize` to have a local LLM produce a summary, action items and topics for the open transcript. See [Summaries](#summaries-with-a-local-llm).
-- **Ask**: type a question in *ask this transcript* to ask about the recording you have open. The panel clears as soon as you start another recording or open a different transcript. See [Semantic questions](#semantic-questions).
+- **Ask**: type a question in *ask this transcript* to ask about the recording you have open. The answer is saved with that transcript, so it survives a page refresh; starting a new recording clears the panel. See [Semantic questions](#semantic-questions).
 
 Transcripts are shown with per-segment timestamps, plus a telemetry line with the measured realtime factor, detected language and the backend that ran the job. They can be copied or downloaded as `.txt`.
 
@@ -53,7 +53,7 @@ ollama pull nomic-embed-text
 
 The index is built automatically: right after each transcription when Ollama is running, and on demand for older transcripts. The first question may take a little longer while it embeds history and loads the model. Retrieved passages are listed under each answer with timestamped, clickable links that jump to that moment in the transcript; the model is asked to cite them as `[1]`, `[2]` when it answers. Answers follow the language of the question.
 
-The question panel and its answer are cleared when you start a new recording, finish a new transcription, or open a different transcript, so an answer never carries over to another recording. Summaries from the `summarize` button are also stored per transcript and never merged. The API can still search across the whole history when `transcript_id` is omitted.
+The latest question, answer and sources for each transcript are saved in the database (`qa` field on the transcript) and restored when that transcript is opened or the page is refreshed. Starting a new recording still clears the panel so an answer never carries over to a new recording, and each transcript keeps its own saved answer. Summaries from the `summarize` button are also stored per transcript and never merged. The API can still search across the whole history when `transcript_id` is omitted.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ Check which backend is live via the status line in the header (or `GET /api/info
 | POST   | `/api/transcripts/{id}/summary` | Summarise with the configured LLM (`refresh=true` to redo) |
 | GET    | `/api/index`     | Passage index status (`indexed`, `pending`, `chunks`)    |
 | POST   | `/api/index`     | Embed any transcripts not yet indexed                   |
-| POST   | `/api/qa`        | JSON `{"question": "…", "transcript_id": 1, "limit": 6}` — answer + sources; omit `transcript_id` to search all history |
+| POST   | `/api/qa`        | JSON `{"question": "…", "transcript_id": 1, "limit": 6}` — answer + sources; saved on the transcript when `transcript_id` is given; omit it to search all history |
 
 Example:
 

@@ -321,6 +321,41 @@ combined AI summary rather than an answer for the new line.
 - Verified: `node --check static/app.js`, `py_compile`, served page references
   `?v=7`, both assets return 200. No browser on this machine for a visual check.
 
+## Session 7 — keep the last Q&A answer across page refreshes
+
+**Problem reported:** asking a question in *ask this transcript* returned an answer,
+but refreshing the page made the answer disappear.
+
+**Fix:**
+
+- `transcripts` gains a nullable `qa` JSON column holding the last
+  `{question, answer, sources, model, embed_model}` for that transcript. Existing
+  databases are migrated automatically on startup with `ALTER TABLE`.
+- `Store.set_qa()` writes it; `POST /api/qa` saves the result only when
+  `transcript_id` is supplied (the UI always supplies it). The response now also
+  includes `question`.
+- `GET /api/transcripts/{id}` returns `qa` along with the transcript.
+- `renderTranscript()` restores a saved answer (and the question text in the
+  input) when a transcript is opened or reloaded; if there is none it clears the
+  panel. Starting a new recording still calls `clearAnswer()`, and new
+  transcripts have no saved Q&A. Switching transcripts shows that transcript's
+  own saved answer, never another recording's.
+- Assets bumped to `app.js?v=9`.
+
+**Verified**
+
+- Store migration test on an old-schema temp database adds `qa`, saves and reads
+  it back.
+- TestClient check on a temp DB: `POST /api/qa` with `transcript_id` then
+  `GET /api/transcripts/{id}` returns the exact question, answer and sources.
+- Headless Brave end-to-end against the running app with a temporary transcript:
+  asked “What is the launch code?”, got the right answer, reloaded the page, and
+  the same answer, question text, source link and meta line were restored. No
+  console errors. Temporary transcript deleted afterwards; user's four recordings
+  remain untouched and the index is back to 4/4.
+- Note: Q&A asked before this change was not stored, so only questions asked from
+  now on survive a refresh.
+
 ## Current state
 
 - Server was run as `.venv\Scripts\python.exe main.py` on <http://127.0.0.1:8000>, CUDA + float16, models cached in `models/`.

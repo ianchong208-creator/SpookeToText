@@ -629,7 +629,8 @@ async def ask(request: QARequest):
         }
         for passage in passages
     ]
-    return {
+    result = {
+        "question": question,
         "answer": reply,
         "sources": sources,
         "model": llm.MODEL,
@@ -638,6 +639,16 @@ async def ask(request: QARequest):
         "transcript_id": transcript_id,
         "index": STORE.index_status(llm.EMBED_MODEL),
     }
+    if transcript_id is not None:
+        saved = {
+            "question": question,
+            "answer": reply,
+            "sources": sources,
+            "model": llm.MODEL,
+            "embed_model": llm.EMBED_MODEL,
+        }
+        await run_in_threadpool(STORE.set_qa, transcript_id, saved)
+    return result
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

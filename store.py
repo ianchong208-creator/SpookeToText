@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS transcripts (
     compute_type TEXT,
     summary TEXT,
     summary_at TEXT,
-    summary_model TEXT
+    summary_model TEXT,
+    qa TEXT
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS transcripts_fts USING fts5(
@@ -110,6 +111,12 @@ class Store:
         self._db.execute("PRAGMA foreign_keys=ON")
         with self._lock:
             self._db.executescript(SCHEMA)
+            columns = {
+                row["name"]
+                for row in self._db.execute("PRAGMA table_info(transcripts)").fetchall()
+            }
+            if "qa" not in columns:
+                self._db.execute("ALTER TABLE transcripts ADD COLUMN qa TEXT")
             self._db.commit()
 
     # ---------- writes ----------
@@ -166,6 +173,16 @@ class Store:
                     model,
                     transcript_id,
                 ),
+            )
+            self._db.commit()
+            return cur.rowcount > 0
+
+    def set_qa(self, transcript_id: int, qa: dict[str, Any]) -> bool:
+        """Save the latest question/answer for one transcript."""
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE transcripts SET qa = ? WHERE id = ?",
+                (json.dumps(qa, ensure_ascii=False), transcript_id),
             )
             self._db.commit()
             return cur.rowcount > 0
@@ -365,6 +382,7 @@ def _to_dict(row: sqlite3.Row, full: bool = True) -> dict[str, Any]:
         data["segments"] = _loads(row["segments"], [])
         data["summary_model"] = row["summary_model"]
         data["summary_at"] = row["summary_at"]
+        data["qa"] = _loads(row["qa"], None)
     return data
 
 
