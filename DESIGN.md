@@ -60,7 +60,7 @@ radius 6px controls and 10px panels, transitions 150ms ease.
 ```
 topbar      wordmark + 4-bar mark · status dot + backend
 recorder    mono timer · hint · 56-bar mirrored waveform · 54px record button
-settings    model · language · engine, separated by hairlines
+settings    model · language · singlish · engine, separated by hairlines
 drop        one dashed row: "drop audio or video, or browse"
 transcript  capitalised mono heading · copy / download · timestamp gutter + text
 telemetry   realtime factor · duration · language · model · backend

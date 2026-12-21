@@ -5,6 +5,8 @@
 const el = {
   model: document.getElementById("model"),
   language: document.getElementById("language"),
+  singlish: document.getElementById("singlish"),
+  singlishState: document.getElementById("singlish-state"),
   record: document.getElementById("record"),
   timer: document.getElementById("timer"),
   hint: document.getElementById("hint"),
@@ -54,6 +56,7 @@ const WAVE_COLORS = { idle: "#2b2b31", active: "#f2f2f3", rec: "#ff453a", busy: 
 const STORE = {
   model: "stt.model",
   language: "stt.language",
+  singlish: "stt.singlish",
 };
 
 const HISTORY_PAGE = 20;
@@ -400,6 +403,7 @@ async function transcribeBlob(blob, filename) {
   form.append("model", el.model.value);
   const language = el.language.value;
   if (language && language !== "auto") form.append("language", language);
+  if (el.singlish.checked) form.append("singlish", "true");
 
   const started = performance.now();
   try {
@@ -483,6 +487,7 @@ function renderTranscript(data, elapsed) {
     parts.push(`${data.language}${confidence}`);
   }
   if (data.model) parts.push(data.model);
+  if (data.singlish) parts.push("singlish");
   if (data.device) parts.push(`${data.device}/${data.compute_type || ""}`.replace(/\/$/, ""));
 
   el.telemetry.textContent = parts.join("  ·  ");
@@ -527,11 +532,21 @@ function renderSummary(summary) {
   el.summary.hidden = false;
 }
 
+function syncSinglish() {
+  const on = el.singlish.checked;
+  el.singlishState.textContent = on ? "on" : "off";
+  // Singlish mode always transcribes as English, so the picker is locked.
+  el.language.disabled = on;
+  el.language.title = on ? "Singlish mode transcribes as English" : "";
+}
+
 function restoreSettings() {
   const model = loadSetting(STORE.model);
   if (model && hasOption(el.model, model)) el.model.value = model;
   const language = loadSetting(STORE.language);
   if (language && hasOption(el.language, language)) el.language.value = language;
+  el.singlish.checked = loadSetting(STORE.singlish) === "1";
+  syncSinglish();
 }
 
 /* ---------- history ---------- */
@@ -884,6 +899,10 @@ el.summarize.addEventListener("click", summarizeCurrent);
 
 el.model.addEventListener("change", () => saveSetting(STORE.model, el.model.value));
 el.language.addEventListener("change", () => saveSetting(STORE.language, el.language.value));
+el.singlish.addEventListener("change", () => {
+  syncSinglish();
+  saveSetting(STORE.singlish, el.singlish.checked ? "1" : "0");
+});
 
 el.history.addEventListener("click", (event) => {
   const remove = event.target.closest(".row-del");

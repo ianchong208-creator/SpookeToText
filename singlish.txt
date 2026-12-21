@@ -1,0 +1,37 @@
+# Singlish / Manglish hotwords — only passed to Whisper when Singlish mode is on.
+#
+# One term per line; lines starting with # are ignored. Keep this list curated:
+# common particles and loanwords that Whisper tends to spell inconsistently.
+# Add your own recurring terms here too; the file is re-read when it changes.
+
+# Particles
+lah
+leh
+lor
+mah
+meh
+sia
+hor
+aiyah
+
+# Malay / Hokkien / local vocabulary
+alamak
+makan
+tapau
+kiasu
+paiseh
+shiok
+chope
+boleh
+tak boleh
+jom
+mamak
+kampung
+teh tarik
+teh o ais
+kopi
+lim teh
+nasi lemak
+nasi kandar
+roti canai
+ringgit

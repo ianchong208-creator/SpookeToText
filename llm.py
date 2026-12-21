@@ -34,6 +34,17 @@ Rules:
 - Be concise: 1-4 sentences unless the question asks for a list or steps.
 - No markdown headings, no code fences."""
 
+# Transcripts may be Singlish/Manglish rather than standard English. The note is
+# shared by summaries and Q&A so the small local model reads particles and
+# code-switched words by meaning instead of "correcting" them away.
+SINGLISH_NOTE = (
+    "Some transcripts are in Singlish or Manglish (Singaporean/Malaysian English) "
+    "and may mix English with Malay, Mandarin, Cantonese, Hokkien or Tamil words. "
+    "Particles like 'lah', 'leh', 'lor', 'mah', 'meh' and 'sia' mark tone; "
+    "'can' means yes/possible, 'got' means there is/have, and 'no need' means not necessary. "
+    "Interpret them by what the speaker meant; do not treat them as errors or translate them away."
+)
+
 
 LANGUAGES = {
     "ar": "Arabic",
@@ -106,7 +117,7 @@ def summarize(text: str, language: str | None = None) -> dict[str, Any]:
     if truncated:
         prompt += "\n\nThe transcript was truncated; summarise only what is shown."
 
-    system = SYSTEM_PROMPT
+    system = f"{SYSTEM_PROMPT}\n\n{SINGLISH_NOTE}"
     code = (language or "").strip().lower()[:2]
     name = LANGUAGES.get(code)
     if name:
@@ -166,7 +177,7 @@ def answer(question: str, passages: list[dict[str, Any]]) -> str:
     prompt = "Passages:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question[:2000]}"
     raw = _chat(
         [
-            {"role": "system", "content": QA_PROMPT},
+            {"role": "system", "content": f"{QA_PROMPT}\n\n{SINGLISH_NOTE}"},
             {"role": "user", "content": prompt},
         ]
     )

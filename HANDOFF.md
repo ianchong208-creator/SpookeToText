@@ -356,11 +356,65 @@ but refreshing the page made the answer disappear.
 - Note: Q&A asked before this change was not stored, so only questions asked from
   now on survive a refresh.
 
+## Session 8 — Singlish / Manglish mode and Singlish-aware AI prompts
+
+**Request:** “could i train my model's to understand Singlish a malaysian or
+singaporean type of english?”
+
+**Approach:** No fine-tuning (needs hours of labelled audio, GPU training and
+CTranslate2 conversion). Instead, a decoding preset plus prompt tuning:
+
+- New `singlish.txt` holds 28 curated Singlish/Manglish hotwords (particles and
+  common Malay/Hokkien/local terms). `glossary.txt` stays separate for the user's
+  own names and jargon.
+- `main.py`: `_transcribe(..., singlish=False)`. When Singlish mode is on it
+  forces `language="en"`, passes `glossary + singlish` terms as `hotwords`, and
+  sets `initial_prompt` to a short Singlish example. Term files are cached by
+  mtime through `_load_terms()`. `/api/info` reports `singlish_terms`.
+- `POST /api/transcribe` accepts `singlish=true`, logs it, returns `"singlish"`
+  in the response; the UI sends it when the checkbox is ticked and shows
+  `singlish` in telemetry.
+- Settings row gains a **Singlish** checkbox (persisted as `stt.singlish`);
+  ticking it locks the language picker to English because Singlish mode forces
+  English. Styled with tokens only — no red, no gradients. Assets bumped to
+  `style.css?v=9` and `app.js?v=10`.
+- `llm.py`: `SINGLISH_NOTE` is appended to both `SYSTEM_PROMPT` (summaries) and
+  `QA_PROMPT` (questions). It explains particles as tone markers and reads
+  `can`/`got`/`no need` by meaning without translating Singlish away.
+- `eval_singlish.py`: local WER comparison (`auto`, `en`, `singlish`) over
+  `eval/singlish/*` audio + `.txt` references; `eval/` is git-ignored so audio
+  stays private. `--show` prints hypotheses.
+- README and DESIGN updated.
+
+**Verified**
+
+- `py_compile` and `node --check` pass.
+- Unit test: `_transcribe` passes `language="en"`, combined hotwords and
+  `SINGLISH_PROMPT` only in Singlish mode; normal mode unchanged (language
+  untouched, no initial prompt, glossary only).
+- TestClient: `POST /api/transcribe` with `singlish=true` reaches `_transcribe`
+  with `(None, True)` and returns `singlish: true`; without it returns
+  `("en", False)` and `singlish: false`. Temp database used.
+- LLM prompts confirmed to contain `SINGLISH_NOTE` for both `summarize` and
+  `answer` with `_chat` mocked.
+- WER helper checked on exact, deletion and insertion cases.
+- Real `base` model run on a local debug clip (7.9 s): auto-detect chose `ms`
+  (0.67), forced `en` and Singlish mode both returned English with `language=en`
+  (1.00); Singlish mode ran cleanly with hotwords + initial prompt.
+- Headless Brave: Singlish checkbox starts off, ticking it shows `on`, locks the
+  language picker, saves `stt.singlish=1`; reload restores it; unticking restores
+  off/unlocked; no console errors and no horizontal overflow at desktop or
+  390px mobile width.
+- Live API check: `POST /api/transcribe` with `singlish=true` on a debug clip
+  returned `singlish: true`, `language: en` and the expected English text
+  (temporary transcript 29 deleted; user's four recordings 24–27 intact, index
+  4/4).
+
 ## Current state
 
 - Server was run as `.venv\Scripts\python.exe main.py` on <http://127.0.0.1:8000>, CUDA + float16, models cached in `models/`.
 - `tiny`, `base` and `small` weights are now present after testing; `large-v3` may also have been downloaded.
-- History database at `data/transcripts.db` (git-ignored). It holds two recordings from 2026-12-21 (ids 24 and 25); both are indexed. Do not delete them.
+- History database at `data/transcripts.db` (git-ignored) holds four recordings from 2026-12-21 (ids 24–27); all indexed (4/4). Do not delete them.
 - Ollama is installed with `qwen2.5:3b` (summaries/answers) and `nomic-embed-text` (semantic index); the app talks to it on port 11434.
 - `.debug-uploads/` holds the browser recordings used for the language diagnosis (git-ignored, safe to delete).
 - Nothing depends on the server process; stop it with Ctrl+C / by ending the Python process.

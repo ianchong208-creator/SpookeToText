@@ -68,6 +68,13 @@ MODEL_DIR.mkdir(exist_ok=True)
 
 STORE = store.Store(BASE_DIR / "data" / "transcripts.db")
 GLOSSARY_PATH = BASE_DIR / "glossary.txt"
+SINGLISH_PATH = BASE_DIR / "singlish.txt"
+
+# Whisper treats initial_prompt as text spoken just before the clip. A short
+# Singlish example nudges spelling and particles without changing the model.
+SINGLISH_PROMPT = (
+    "Okay lah, we go makan first. Wah, so expensive sia. Can lah, no problem."
+)
 
 MODEL_CHOICES = ("tiny", "base", "small", "medium", "large-v3")
 DEFAULT_MODEL = "base"
@@ -83,39 +90,51 @@ _index_lock = threading.Lock()
 # microphone/decoding problems. Off unless set.
 DEBUG_UPLOAD_DIR = (os.environ.get("STT_DEBUG_UPLOADS") or "").strip()
 
-_glossary_mtime: float | None = None
-_glossary_terms = ""
+_term_cache: dict[Path, tuple[float, str, int]] = {}
+
+
+def _load_terms(path: Path, label: str) -> tuple[str, int]:
+    """Return ``(comma_joined_terms, count)`` for a term file, cached by mtime.
+
+    Re-read whenever the file's mtime changes, so adding a term does not need
+    a server restart.
+    """
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        _term_cache.pop(path, None)
+        return "", 0
+    cached = _term_cache.get(path)
+    if cached and cached[0] == mtime:
+        return cached[1], cached[2]
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        log.warning("Could not read %s: %s", path, exc)
+        return (cached[1], cached[2]) if cached else ("", 0)
+    terms = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+    joined = ", ".join(terms)
+    _term_cache[path] = (mtime, joined, len(terms))
+    log.info("%s loaded: %d term(s)", label, len(terms))
+    return joined, len(terms)
 
 
 def glossary() -> str:
-    """Terms from ``glossary.txt``, comma-joined for Whisper's hotwords.
-
-    Re-read whenever the file's mtime changes, so adding a name does not need
-    a server restart.
-    """
-    global _glossary_mtime, _glossary_terms
-    try:
-        mtime = GLOSSARY_PATH.stat().st_mtime
-    except OSError:
-        _glossary_mtime, _glossary_terms = None, ""
-        return ""
-    if mtime == _glossary_mtime:
-        return _glossary_terms
-    try:
-        lines = GLOSSARY_PATH.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        log.warning("Could not read %s: %s", GLOSSARY_PATH, exc)
-        return _glossary_terms
-    terms = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
-    _glossary_mtime = mtime
-    _glossary_terms = ", ".join(terms)
-    log.info("Glossary loaded: %d term(s)", len(terms))
-    return _glossary_terms
+    """Terms from ``glossary.txt``, comma-joined for Whisper's hotwords."""
+    return _load_terms(GLOSSARY_PATH, "Glossary")[0]
 
 
 def glossary_count() -> int:
-    terms = glossary()
-    return len(terms.split(", ")) if terms else 0
+    return _load_terms(GLOSSARY_PATH, "Glossary")[1]
+
+
+def singlish_terms() -> str:
+    """Singlish/Manglish hotwords, used only when Singlish mode is on."""
+    return _load_terms(SINGLISH_PATH, "Singlish terms")[0]
+
+
+def singlish_count() -> int:
+    return _load_terms(SINGLISH_PATH, "Singlish terms")[1]
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("stt")
@@ -281,13 +300,29 @@ def _decode_audio(data: bytes, sampling_rate: int = 16000) -> np.ndarray:
     return np.concatenate(chunks).astype(np.float32) / 32768.0
 
 
-def _transcribe(model: WhisperModel, audio: np.ndarray, language: Optional[str]):
+def _transcribe(
+    model: WhisperModel,
+    audio: np.ndarray,
+    language: Optional[str],
+    singlish: bool = False,
+):
+    if singlish:
+        # Singlish is English-based; forcing English avoids auto-detect
+        # mislabelling short clips as Malay or Tagalog.
+        language = "en"
+        hotwords = ", ".join(part for part in (glossary(), singlish_terms()) if part) or None
+        initial_prompt = SINGLISH_PROMPT
+    else:
+        hotwords = glossary() or None
+        initial_prompt = None
+
     segments, info = model.transcribe(
         audio,
         language=language,
         vad_filter=True,
         beam_size=5,
-        hotwords=glossary() or None,
+        hotwords=hotwords,
+        initial_prompt=initial_prompt,
     )
     collected = [
         {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()}
@@ -403,6 +438,7 @@ def info():
         "models": list(MODEL_CHOICES),
         "loaded_models": sorted(_models),
         "glossary_terms": glossary_count(),
+        "singlish_terms": singlish_count(),
         "llm": llm.describe(),
         "index": STORE.index_status(llm.EMBED_MODEL),
     }
@@ -414,6 +450,7 @@ async def transcribe(
     file: UploadFile = File(...),
     language: Optional[str] = Form(None),
     model: str = Form(DEFAULT_MODEL),
+    singlish: bool = Form(False),
 ):
     data = await file.read()
     if not data:
@@ -426,11 +463,12 @@ async def transcribe(
         lang = None
 
     log.info(
-        "Request: %s (%.1f KB), model=%s, language=%s",
+        "Request: %s (%.1f KB), model=%s, language=%s, singlish=%s",
         file.filename or "upload",
         len(data) / 1024,
         model,
         lang or "auto",
+        singlish,
     )
 
     if DEBUG_UPLOAD_DIR:
@@ -455,7 +493,9 @@ async def transcribe(
     loaded = await run_in_threadpool(_load_model, model)
 
     try:
-        segments, result_info = await run_in_threadpool(_transcribe, loaded, audio, lang)
+        segments, result_info = await run_in_threadpool(
+            _transcribe, loaded, audio, lang, singlish
+        )
     except Exception as exc:  # media decoding / model errors
         log.exception("Transcription failed")
         raise HTTPException(status_code=500, detail=f"Could not transcribe this audio: {exc}") from exc
@@ -494,6 +534,7 @@ async def transcribe(
         "model": model,
         "device": device_used,
         "compute_type": compute_used,
+        "singlish": singlish,
         "summary": None,
     }
 

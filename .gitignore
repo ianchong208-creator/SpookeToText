@@ -14,3 +14,6 @@ data/
 
 # Debug copies of uploads (STT_DEBUG_UPLOADS)
 .debug-uploads/
+
+# Local Singlish evaluation clips and reference transcripts
+eval/

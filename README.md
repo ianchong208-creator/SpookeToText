@@ -33,6 +33,7 @@ Alternatively: `python main.py`.
 - **Upload**: drag a file onto the drop row or browse for one.
 - **Model**: `tiny` is fastest, `base` is the default, `large-v3` is the most accurate but needs a lot of RAM (or a GPU).
 - **Language**: leave on *auto-detect* or pick a language for better accuracy.
+- **Singlish**: tick the *Singlish* box for Singlish/Manglish recordings. It forces English, adds local hotwords and a short Singlish prompt; see [Singlish and Manglish](#singlish-and-manglish).
 - **History**: every transcript with speech is saved in a local SQLite database and listed below the transcript. Click a row to reopen it, search the list by any word, delete with `×`. The last transcript is reopened on load. Each recording keeps its own AI summary: when one exists it is saved with that transcript and shown as a preview under its row.
 - **Summary**: press `summarize` to have a local LLM produce a summary, action items and topics for the open transcript. See [Summaries](#summaries-with-a-local-llm).
 - **Ask**: type a question in *ask this transcript* to ask about the recording you have open. The answer is saved with that transcript, so it survives a page refresh; starting a new recording clears the panel. See [Semantic questions](#semantic-questions).
@@ -88,6 +89,27 @@ Running Ollama and Whisper on the same GPU needs VRAM for both. On a small card,
 
 `glossary.txt` holds names, acronyms and jargon Whisper keeps getting wrong, one term per line (`#` comments allowed). Terms are passed to faster-whisper as hotwords and the file is re-read when it changes — no restart needed.
 
+## Singlish and Manglish
+
+Tick **Singlish** in the settings row to transcribe Singaporean or Malaysian English more reliably. It is a decoding preset, not a different model:
+
+- **Forces English** so auto-detect cannot mislabel short clips as Malay or Tagalog.
+- **Adds hotwords** from `singlish.txt` (particles such as `lah`, `leh`, `mah`, `sia`, and common loanwords such as `makan`, `tapau`, `paiseh`, `shiok`, `teh tarik`). Your own terms in `glossary.txt` still apply, and both files are re-read when they change.
+- **Adds a short Singlish initial prompt** to nudge Whisper towards local spelling and particles.
+- **Summaries and Q&A** also carry a Singlish note: particles are read as tone markers, and `can`, `got` and `no need` are interpreted by meaning instead of being “corrected” away.
+
+The setting is remembered in the browser, and the telemetry line shows `singlish` when it was used.
+
+To check whether it actually helps on your own voice, put a few clips with hand-corrected `.txt` references in `eval/singlish/` (git-ignored, stays local) and run:
+
+```powershell
+.venv\Scripts\python.exe eval_singlish.py --models base,large-v3
+```
+
+It reports word error rate for `auto`, forced `en`, and `singlish` side by side. Use `--show` to print each hypothesis.
+
+This does not fine-tune Whisper. Heavy code-switching (whole sentences in Malay, Mandarin or Cantonese) is still limited by Whisper's single-language decoding; fine-tuning would need hours of labelled Singlish audio, a GPU training run and conversion back to CTranslate2, and is not included.
+
 ## How it works
 
 1. The browser records audio with `MediaRecorder` (webm/opus, or mp4/ogg where needed).
@@ -107,8 +129,8 @@ Check which backend is live via the status line in the header (or `GET /api/info
 
 | Method | Path             | Description                                              |
 | ------ | ---------------- | -------------------------------------------------------- |
-| GET    | `/api/info`      | Device, compute type, available models, LLM config       |
-| POST   | `/api/transcribe`| `multipart/form-data`: `file`, optional `language`, `model` |
+| GET    | `/api/info`      | Device, compute type, available models, term counts, LLM config |
+| POST   | `/api/transcribe`| `multipart/form-data`: `file`, optional `language`, `model`, `singlish` (`true` for Singlish mode) |
 | GET    | `/api/transcripts`| `q`, `limit`, `offset` — newest first, or ranked by FTS  |
 | GET    | `/api/transcripts/{id}` | One transcript with segments and summary           |
 | DELETE | `/api/transcripts/{id}` | Remove a transcript                                |

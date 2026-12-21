@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SpookeToText</title>
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <div class="app">
@@ -83,6 +83,13 @@
             <option value="th">thai</option>
           </select>
         </label>
+        <label class="field check" title="Singlish / Manglish: force English, add local hotwords and a Singlish prompt">
+          <span class="field-label">Singlish</span>
+          <span class="check-row">
+            <input type="checkbox" id="singlish" aria-label="Singlish or Manglish mode">
+            <span class="check-text" id="singlish-state">off</span>
+          </span>
+        </label>
         <div class="engine" id="engine" title="inference backend">—</div>
       </section>
 
@@ -146,6 +153,6 @@
     </footer>
   </div>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>
