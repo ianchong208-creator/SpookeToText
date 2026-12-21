@@ -33,9 +33,9 @@ Alternatively: `python main.py`.
 - **Upload**: drag a file onto the drop row or browse for one.
 - **Model**: `tiny` is fastest, `base` is the default, `large-v3` is the most accurate but needs a lot of RAM (or a GPU).
 - **Language**: leave on *auto-detect* or pick a language for better accuracy.
-- **History**: every transcript with speech is saved in a local SQLite database and listed below the transcript. Click a row to reopen it, search the list by any word, delete with `×`. The last transcript is reopened on load.
+- **History**: every transcript with speech is saved in a local SQLite database and listed below the transcript. Click a row to reopen it, search the list by any word, delete with `×`. The last transcript is reopened on load. Each recording keeps its own AI summary: when one exists it is saved with that transcript and shown as a preview under its row.
 - **Summary**: press `summarize` to have a local LLM produce a summary, action items and topics for the open transcript. See [Summaries](#summaries-with-a-local-llm).
-- **Ask**: type a question in *ask transcripts* to search the meaning of everything you have saved and get an answer with timestamped sources. See [Semantic questions](#semantic-questions).
+- **Ask**: type a question in *ask this transcript* to ask about the recording you have open. The panel clears as soon as you start another recording or open a different transcript. See [Semantic questions](#semantic-questions).
 
 Transcripts are shown with per-segment timestamps, plus a telemetry line with the measured realtime factor, detected language and the backend that ran the job. They can be copied or downloaded as `.txt`.
 
@@ -45,13 +45,15 @@ History lives in `data/transcripts.db` (SQLite with FTS5 full-text search), outs
 
 ## Semantic questions
 
-Ask questions across every saved transcript, not just keyword matches. The same database holds an embedding index: transcripts are split into passages of roughly 45 seconds (with one segment of overlap), each passage is embedded with [nomic-embed-text](https://ollama.com/library/nomic-embed-text), and a question is answered from the closest passages.
+Ask questions about the open recording — not a mix of old ones. The database holds a passage index per transcript: each transcript is split into passages of roughly 45 seconds (with one segment of overlap), each passage is embedded with [nomic-embed-text](https://ollama.com/library/nomic-embed-text), and a question is answered only from the passages of the currently open transcript.
 
 ```powershell
 ollama pull nomic-embed-text
 ```
 
-The index is built automatically: right after each transcription when Ollama is running, and on the first question for anything older. The first question may take a little longer while it embeds existing history and loads the model. Retrieved passages are listed under each answer with timestamped, clickable links that jump to that moment in the transcript; the model is asked to cite them as `[1]`, `[2]` when it answers. Answers follow the language of the question.
+The index is built automatically: right after each transcription when Ollama is running, and on demand for older transcripts. The first question may take a little longer while it embeds history and loads the model. Retrieved passages are listed under each answer with timestamped, clickable links that jump to that moment in the transcript; the model is asked to cite them as `[1]`, `[2]` when it answers. Answers follow the language of the question.
+
+The question panel and its answer are cleared when you start a new recording, finish a new transcription, or open a different transcript, so an answer never carries over to another recording. Summaries from the `summarize` button are also stored per transcript and never merged. The API can still search across the whole history when `transcript_id` is omitted.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -113,7 +115,7 @@ Check which backend is live via the status line in the header (or `GET /api/info
 | POST   | `/api/transcripts/{id}/summary` | Summarise with the configured LLM (`refresh=true` to redo) |
 | GET    | `/api/index`     | Passage index status (`indexed`, `pending`, `chunks`)    |
 | POST   | `/api/index`     | Embed any transcripts not yet indexed                   |
-| POST   | `/api/qa`        | JSON `{"question": "…", "limit": 6}` — answer + sources |
+| POST   | `/api/qa`        | JSON `{"question": "…", "transcript_id": 1, "limit": 6}` — answer + sources; omit `transcript_id` to search all history |
 
 Example:
 

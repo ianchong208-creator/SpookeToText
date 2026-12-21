@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SpookeToText</title>
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <div class="app">
@@ -114,13 +114,13 @@
         </section>
       </section>
 
-      <section class="qa" aria-label="Ask transcripts">
+      <section class="qa" aria-label="Ask this transcript">
         <div class="qa-head">
-          <h2>ask transcripts <span class="qa-count" id="qa-count"></span></h2>
+          <h2>ask this transcript <span class="qa-count" id="qa-count"></span></h2>
         </div>
         <form class="qa-form" id="qa-form">
-          <input id="qa-input" type="search" placeholder="ask about anything you have transcribed" autocomplete="off" spellcheck="false" aria-label="Ask a question about your transcripts">
-          <button class="btn" id="qa-ask" type="submit">ask</button>
+          <input id="qa-input" type="search" placeholder="ask about this recording" autocomplete="off" spellcheck="false" aria-label="Ask a question about this transcript">
+          <button class="btn" id="qa-ask" type="submit" disabled>ask</button>
         </form>
         <div class="qa-result" id="qa-result" hidden>
           <p class="qa-text" id="qa-text"></p>
@@ -146,6 +146,6 @@
     </footer>
   </div>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

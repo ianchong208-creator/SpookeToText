@@ -229,6 +229,14 @@ class Store:
             ).fetchall()
         return [int(row["id"]) for row in rows]
 
+    def has_chunks(self, transcript_id: int, model: str) -> bool:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT 1 FROM chunks WHERE transcript_id = ? AND model = ? LIMIT 1",
+                (transcript_id, model),
+            ).fetchone()
+        return row is not None
+
     def index_status(self, model: str) -> dict[str, Any]:
         with self._lock:
             total = int(self._db.execute("SELECT count(*) FROM transcripts").fetchone()[0])
@@ -249,19 +257,32 @@ class Store:
         }
 
     def search_chunks(
-        self, query: list[float], limit: int = 6, model: Optional[str] = None
+        self,
+        query: list[float],
+        limit: int = 6,
+        model: Optional[str] = None,
+        transcript_id: Optional[int] = None,
     ) -> list[dict[str, Any]]:
-        """Rank stored passages by cosine similarity to ``query``."""
+        """Rank stored passages by cosine similarity to ``query``.
+
+        Pass ``transcript_id`` to search one transcript only.
+        """
         probe = _normalise(query)
         sql = """
             SELECT c.transcript_id, c.idx, c.start, c.end, c.text, c.embedding,
                    c.dims, t.title, t.created_at
             FROM chunks c JOIN transcripts t ON t.id = c.transcript_id
         """
-        params: tuple[Any, ...] = ()
+        clauses: list[str] = []
+        params: list[Any] = []
         if model is not None:
-            sql += " WHERE c.model = ?"
-            params = (model,)
+            clauses.append("c.model = ?")
+            params.append(model)
+        if transcript_id is not None:
+            clauses.append("c.transcript_id = ?")
+            params.append(transcript_id)
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
         with self._lock:
             rows = self._db.execute(sql, params).fetchall()
 
@@ -337,11 +358,11 @@ def _to_dict(row: sqlite3.Row, full: bool = True) -> dict[str, Any]:
         "compute_type": row["compute_type"],
         "source": row["source"],
         "has_summary": row["summary"] is not None,
+        "summary": _loads(row["summary"], None),
     }
     if full:
         data["text"] = row["text"]
         data["segments"] = _loads(row["segments"], [])
-        data["summary"] = _loads(row["summary"], None)
         data["summary_model"] = row["summary_model"]
         data["summary_at"] = row["summary_at"]
     return data

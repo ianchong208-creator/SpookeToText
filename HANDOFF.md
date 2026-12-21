@@ -268,11 +268,49 @@ saved transcripts, with timestamped citations.
 - Search is O(passages) per question; fine for a local history, worth revisiting
   only if the database grows very large.
 
+## Session 5 — keep each recording's AI view separate
+
+**Problem reported:** after using *ask transcripts*, a new recording showed the old
+answer, which had been built from several earlier recordings — it looked like one
+combined AI summary rather than an answer for the new line.
+
+**Fix:**
+
+- `POST /api/qa` accepts an optional `transcript_id`. When it is present the
+  question is embedded, ranked and answered against that transcript's passages
+  only; if that transcript is not indexed yet, just it is embedded on demand.
+  Omitting `transcript_id` keeps the old all-history search for API callers.
+- The frontend always sends the currently open transcript id. The section is
+  renamed **ask this transcript** and its button is disabled until a transcript
+  is open.
+- The question panel, answer, sources and input are cleared when recording
+  starts, when a new transcript is rendered (new completion or upload), when a
+  different history row is opened and when the open transcript is deleted. A
+  response that arrives after the open transcript changed is discarded.
+- History list rows now expose each transcript's own summary as a one-line
+  preview under its row (the list endpoint includes the summary object). Nothing
+  is merged; each summary remains on its own transcript.
+- Assets bumped to `?v=5`.
+
+**Verified**
+
+- Store test: one query filtered to id 1 returns only id 1, filtered to id 2
+  returns only id 2, unfiltered returns both in score order; list returns each
+  record's own summary.
+- Against the running app on the two recordings already in history: asking
+  "What is the speaker's name?" scoped to id 24 returned id 24's name with only
+  id 24 as a source; scoped to id 25 returned id 25's name with only id 25.
+  Unfiltered returned both sources; a missing `transcript_id` gives 404.
+- `py_compile`, `node --check`, and HTML/JS id cross-check pass. No browser on
+  this machine, so the clearing and row preview were not visually verified.
+- Those two recordings (ids 24 and 25) belong to the user and were left in
+  place, indexed, and untouched.
+
 ## Current state
 
 - Server was run as `.venv\Scripts\python.exe main.py` on <http://127.0.0.1:8000>, CUDA + float16, models cached in `models/`.
 - `tiny`, `base` and `small` weights are now present after testing; `large-v3` may also have been downloaded.
-- History database at `data/transcripts.db` (git-ignored). All test records were deleted after verification, so it starts empty (and the index is empty too).
+- History database at `data/transcripts.db` (git-ignored). It holds two recordings from 2026-12-21 (ids 24 and 25); both are indexed. Do not delete them.
 - Ollama is installed with `qwen2.5:3b` (summaries/answers) and `nomic-embed-text` (semantic index); the app talks to it on port 11434.
 - `.debug-uploads/` holds the browser recordings used for the language diagnosis (git-ignored, safe to delete).
 - Nothing depends on the server process; stop it with Ctrl+C / by ending the Python process.

@@ -336,6 +336,7 @@ async function startRecording() {
     return;
   }
 
+  clearAnswer();
   audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   const source = audioCtx.createMediaStreamSource(stream);
   analyser = audioCtx.createAnalyser();
@@ -426,8 +427,11 @@ async function transcribeBlob(blob, filename) {
 }
 
 function renderTranscript(data, elapsed) {
+  const previousId = currentId;
   lastText = (data.text || "").trim();
   currentId = typeof data.id === "number" ? data.id : null;
+  if (currentId !== previousId) clearAnswer();
+  el.qaAsk.disabled = currentId === null;
   const hasText = lastText.length > 0;
   const segments = Array.isArray(data.segments) ? data.segments : [];
 
@@ -563,6 +567,18 @@ function historyRow(item) {
 
   open.append(time, title, meta);
 
+  const summaryText =
+    item.summary && typeof item.summary === "object" && typeof item.summary.summary === "string"
+      ? item.summary.summary.trim()
+      : "";
+  if (summaryText) {
+    const preview = document.createElement("span");
+    preview.className = "row-summary";
+    preview.textContent = summaryText;
+    preview.title = summaryText;
+    open.append(preview);
+  }
+
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "row-del";
@@ -643,6 +659,8 @@ async function deleteTranscript(id) {
   if (id === currentId) {
     currentId = null;
     el.summarize.disabled = true;
+    el.qaAsk.disabled = true;
+    clearAnswer();
   }
   await loadHistory();
 }
@@ -675,16 +693,19 @@ async function summarizeCurrent() {
 function setIndexStatus(index) {
   if (!index) return;
   indexInfo = index;
-  if (!index.transcripts) {
-    el.qaCount.textContent = "";
-    return;
-  }
-  if (index.pending > 0) {
-    el.qaCount.textContent = `· ${index.indexed}/${index.transcripts} indexed`;
+  if (index.transcripts > 0 && index.pending > 0) {
+    el.qaCount.textContent = `· indexing ${index.indexed}/${index.transcripts}`;
   } else {
-    const passages = index.chunks === 1 ? "passage" : "passages";
-    el.qaCount.textContent = `· ${index.chunks} ${passages}`;
+    el.qaCount.textContent = "";
   }
+}
+
+function clearAnswer() {
+  el.qaResult.hidden = true;
+  el.qaText.textContent = "";
+  el.qaSources.replaceChildren();
+  el.qaMeta.textContent = "";
+  el.qaInput.value = "";
 }
 
 function renderAnswer(data) {
@@ -732,31 +753,38 @@ async function askQuestion(event) {
   event.preventDefault();
   const question = el.qaInput.value.trim();
   if (!question || qaBusy) return;
+  if (currentId === null) {
+    showAlert("Record or open a transcript before asking a question.");
+    return;
+  }
 
+  const askedId = currentId;
   qaBusy = true;
   el.qaAsk.disabled = true;
   el.qaAsk.textContent = "thinking…";
-  el.qaCount.textContent = "· searching";
   hideAlert();
 
   try {
     const res = await fetch("/api/qa", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, transcript_id: askedId }),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
       const detail = data && data.detail ? data.detail : `Server error (${res.status})`;
       throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
     }
+    if (currentId !== askedId) return; // a new recording or transcript replaced it
     renderAnswer(data);
   } catch (err) {
-    showAlert(err.message || "Could not answer that question.");
-    setIndexStatus(indexInfo);
+    if (currentId === askedId) {
+      showAlert(err.message || "Could not answer that question.");
+      setIndexStatus(indexInfo);
+    }
   } finally {
     qaBusy = false;
-    el.qaAsk.disabled = false;
+    el.qaAsk.disabled = currentId === null;
     el.qaAsk.textContent = "ask";
   }
 }

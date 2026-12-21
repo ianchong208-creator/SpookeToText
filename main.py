@@ -550,6 +550,8 @@ async def summarize_transcript(transcript_id: int, refresh: bool = False):
 class QARequest(BaseModel):
     question: str
     limit: int = 6
+    # When set, the answer uses only this transcript's passages.
+    transcript_id: Optional[int] = None
 
 
 @app.get("/api/index")
@@ -574,6 +576,10 @@ async def ask(request: QARequest):
     question = (request.question or "").strip()
     if not question:
         raise HTTPException(status_code=400, detail="Ask a question first.")
+    transcript_id = request.transcript_id
+
+    if transcript_id is not None and STORE.get(transcript_id) is None:
+        raise HTTPException(status_code=404, detail="That transcript no longer exists.")
 
     status = STORE.index_status(llm.EMBED_MODEL)
     if status["transcripts"] == 0:
@@ -584,10 +590,18 @@ async def ask(request: QARequest):
 
     limit = max(1, min(int(request.limit or 6), 12))
     try:
-        indexed = await run_in_threadpool(_ensure_index)
+        if transcript_id is not None:
+            already = await run_in_threadpool(
+                STORE.has_chunks, transcript_id, llm.EMBED_MODEL
+            )
+            indexed = 0
+            if not already:
+                indexed = await run_in_threadpool(_index_transcript, transcript_id)
+        else:
+            indexed = await run_in_threadpool(_ensure_index)
         vector = await run_in_threadpool(llm.embed_query, question)
         passages = await run_in_threadpool(
-            STORE.search_chunks, vector, limit, llm.EMBED_MODEL
+            STORE.search_chunks, vector, limit, llm.EMBED_MODEL, transcript_id
         )
         if not passages:
             raise HTTPException(
@@ -621,6 +635,7 @@ async def ask(request: QARequest):
         "model": llm.MODEL,
         "embed_model": llm.EMBED_MODEL,
         "newly_indexed": indexed,
+        "transcript_id": transcript_id,
         "index": STORE.index_status(llm.EMBED_MODEL),
     }
 
