@@ -310,14 +310,14 @@ combined AI summary rather than an answer for the new line.
 
 - Section labels start with a capital letter: **Model**, **Language**,
   **Transcript**, **Summary**, **Ask this transcript**, **History**.
-- Labels are larger: field labels 13px (was 11px), section headings 16px (was
-  12px), summary label 14px (was 11px). Headings stay mono.
+- Labels are larger and bold: field labels 16px, section headings 22px,
+  summary label 18px, all at JetBrains Mono weight 500 with colour `--muted`.
 - Section rhythm is even: Transcript, Ask this transcript and History all start
-  40px below the previous block (`margin-top: 40px`), have a 28px minimum head
+  40px below the previous block (`margin-top: 40px`), have a 32px minimum head
   height and 12px padding below the heading before the hairline.
 - Transcript subtitle text is unchanged (17px, original wording/case).
 - `DESIGN.md` rule 6 and type table updated to match.
-- Assets bumped to `?v=7`.
+- Assets bumped to `?v=8`.
 - Verified: `node --check static/app.js`, `py_compile`, served page references
   `?v=7`, both assets return 200. No browser on this machine for a visual check.
 

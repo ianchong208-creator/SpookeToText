@@ -14,8 +14,9 @@ The only chromatic colour on the page is red, and it means exactly one thing:
    bars, alert rule). It is never decoration and never a brand colour.
 5. **Machine data is mono.** Timestamps, timer, durations, model names, backend,
    realtime factor — always `JetBrains Mono` with tabular figures.
-6. **Labels start with a capital letter.** Sentence-case mono labels: field
-   labels at 13px, section headings at 16px. Not all-caps or letterspaced.
+6. **Labels start with a capital letter.** Sentence-case mono labels, weight
+   500: field labels at 16px, section headings at 22px, summary label at 18px.
+   Not all-caps or letterspaced.
 7. **Self-hosted fonts.** The app claims to be local, so it makes zero network
    requests. No Google Fonts, no CDN.
 8. **Real numbers as ornament.** The telemetry line reports what was actually
@@ -47,8 +48,9 @@ Type
 | Body       | Inter           | 15 / 400 / 1.55      | 0          |
 | Timer      | JetBrains Mono  | 40 / 400, tabular    | -0.02em    |
 | Timestamps | JetBrains Mono  | 11.5 / 400           | 0          |
-| Labels     | JetBrains Mono  | 13 / 400             | 0          |
-| Headings   | JetBrains Mono  | 16 / 400 / 1.3       | 0.03em     |
+| Labels     | JetBrains Mono  | 16 / 500             | 0          |
+| Summary    | JetBrains Mono  | 18 / 500 / 1.55      | 0.02em     |
+| Headings   | JetBrains Mono  | 22 / 500 / 1.25      | 0.02em     |
 
 Metrics: 4px spacing base (8 / 12 / 16 / 24 / 32 / 44), container 720px,
 radius 6px controls and 10px panels, transitions 150ms ease.
