@@ -13,9 +13,17 @@ meh
 sia
 hor
 aiyah
+walao
+ya lor
+ya hor
+blur
+
 
 # Malay / Hokkien / local vocabulary
 alamak
+aiyoyo
+aiyoh
+abang
 makan
 tapau
 kiasu
@@ -35,3 +43,8 @@ nasi lemak
 nasi kandar
 roti canai
 ringgit
+dik
+apa ni 
+apa lanciao
+apu neh neh
+ah lian
